@@ -43,8 +43,9 @@ Only where `PLATFORM_LIVE_REPOSITORY` is set. The 50 newest runs that the reposi
 from a fork runs its own workflow files, with any name it likes, so its runs are kept and never shown):
 `{"repository", "read_at", "runs": [{"run", "attempt", "workflow", "event", "status", "conclusion", "created_at",
 "started_at", "updated_at"}]}`. The same answer for everybody, made at most once in five seconds whatever the number of
-questions, `Cache-Control: public, max-age=5`. A browser may read it only on the origins of `PLATFORM_LIVE_ORIGINS`; any other
-page gets the same answer without that permission. Without the database: 503, `Retry-After: 10`, `Cache-Control: no-store`, and
+questions, `Cache-Control: public, max-age=5`. A browser may read it only on the origins of `PLATFORM_LIVE_ORIGINS`, which name the site
+of this receiver's own cloud and no other: nothing goes from one cloud to the other. Any other page gets the same answer without
+that permission. Without the database: 503, `Retry-After: 10`, `Cache-Control: no-store`, and
 nothing else; a failed reading is kept for three seconds too, so that a flood of questions does not become one of the database.
 
 ## What can happen, and what must be true afterwards
