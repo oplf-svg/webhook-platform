@@ -23,7 +23,7 @@ public sealed class TestDatabase : IAsyncLifetime
         await AdminAsync($"create database {_name}");
         Connection = new NpgsqlConnectionStringBuilder(Admin) { Database = _name }.ConnectionString;
         Outside = NpgsqlDataSource.Create(Connection);
-        await using var source = Database.Open(Connection, "migrate");
+        await using var source = Database.OpenWithPassword(Connection, "migrate");
         await Migrator.ApplyAsync(source, CancellationToken.None);
     }
 

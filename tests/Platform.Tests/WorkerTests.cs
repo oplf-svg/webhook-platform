@@ -10,7 +10,7 @@ namespace Platform.Tests;
 /// <summary>One worker, one event at a time. What happens when it is killed or stopped is in crash/.</summary>
 public sealed class WorkerTests(TestDatabase database) : IClassFixture<TestDatabase>, IAsyncLifetime
 {
-    readonly NpgsqlDataSource _source = Database.Open(database.Connection, "test");
+    readonly NpgsqlDataSource _source = Database.OpenWithPassword(database.Connection, "test");
     readonly WorkerSettings _settings = new() { FirstDelay = TimeSpan.FromMilliseconds(50), TroubleDelay = TimeSpan.FromMilliseconds(50), MaxAttempts = 3 };
     Inbox _inbox = null!;
     EventWorker _worker = null!;

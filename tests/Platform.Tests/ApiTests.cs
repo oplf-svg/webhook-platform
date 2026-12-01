@@ -43,7 +43,7 @@ public sealed class ApiTests(TestDatabase database) : IClassFixture<TestDatabase
 
     async Task<Uri> StartAsync(string connection, TimeProvider? clock = null)
     {
-        var app = Platform.Api.Api.Build([$"--PLATFORM_DATABASE={connection}", $"--PLATFORM_FEEDS={_feeds}", "--urls=http://127.0.0.1:0"], clock);
+        var app = Platform.Api.Api.Build([$"--PLATFORM_DATABASE={connection}", "--PLATFORM_DATABASE_SIGN_IN=password", $"--PLATFORM_FEEDS={_feeds}", "--urls=http://127.0.0.1:0"], clock);
         _apps.Add(app);
         await app.StartAsync();
         return new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());

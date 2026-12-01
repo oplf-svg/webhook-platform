@@ -269,6 +269,7 @@ class World:
         environment |= self.settings
         environment |= {
             "PLATFORM_DATABASE": self.postgres.dotnet(self.database, self.user, self.password, line and line.port),
+            "PLATFORM_DATABASE_SIGN_IN": "password",
             "PLATFORM_FEEDS": str(self.feeds_file),
             "PLATFORM_FAULT": ",".join(faults),
             "PLATFORM_FAULTS": str(self.faults),

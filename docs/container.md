@@ -35,6 +35,9 @@ Anything else that is wrong stops the start too, with the message of what could 
 | Name | Who | What |
 |---|---|---|
 | `PLATFORM_DATABASE` | all | How to reach the database, as [Npgsql](https://www.npgsql.org/doc/connection-string-parameters.html) writes it. `Maximum Pool Size` belongs into it: each process may open 100 connections if nothing is said, and a small database does not have that many |
+| `PLATFORM_DATABASE_SIGN_IN` | all | `entra` (the same as not set) or `password`. An empty value is the same as not set. With `entra` the program signs in to Azure Database for PostgreSQL with a token of its identity in Microsoft Entra, fetched anew for each new connection (one from the pool is not signed in again): `PLATFORM_DATABASE` then has the identity's name as `Username`, one host ending in `.postgres.database.azure.com`, `SSL Mode=VerifyFull`, and no `Password`, `Passfile` or `Root Certificate`, or the start stops. Its `Timeout` becomes 10 seconds. `password` is for tests and for a server outside Azure: the password stands in `PLATFORM_DATABASE`, and the start stops if the host is in Azure or Container Apps gives the program an identity (`IDENTITY_ENDPOINT`, `CONTAINER_APP_NAME`). What holds in any case is the server's own setting: with Entra only, it takes no password |
+| `PLATFORM_DATABASE_IDENTITY` | all, with `entra` | The client id (a GUID) of the identity whose token is fetched |
+| `IDENTITY_ENDPOINT`, `IDENTITY_HEADER` | all, with `entra` | Set by Azure Container Apps: where on the same machine a token is fetched, and the header that proves the program may. The address has to be on this machine |
 | `PLATFORM_FEEDS` | API | The path of the file with the feeds. It is read once, so other feeds need a new start |
 | `PLATFORM_LOOPS`, `PLATFORM_LEASE_MS`, `PLATFORM_PAUSE_MS`, `PLATFORM_MAX_ATTEMPTS`, `PLATFORM_FIRST_DELAY_MS`, `PLATFORM_TROUBLE_DELAY_MS` | Worker | Whole numbers above 0. Without them 4, 30000, 250, 5, 1000 and 5000 |
 
@@ -51,8 +54,8 @@ Anything else that is wrong stops the start too, with the message of what could 
 
 Each line on the standard output is one JSON object with `LogLevel`, `Category`, `EventId`, `Message` and `State`, and with
 `Exception` in the same line if there is one. It has no time of its own. A crash is plain text on the standard error. No body,
-signature or secret of a feed is in any of them, and no password, unless `PLATFORM_DATABASE` itself is not written as it should
-be: then Npgsql's message can repeat a word of it.
+signature or secret of a feed is in any of them, no token, and no password, unless `PLATFORM_DATABASE` itself is not written as
+it should be: then Npgsql's message can repeat a word of it.
 
 ## How it is made
 
@@ -81,7 +84,7 @@ image by the fingerprint of the file that was looked into; what ties it to the i
 ## What it does not promise yet
 
 - It is only for `linux/amd64`.
-- The database needs a password in the setting. Signing in as the workload itself comes later.
+- Signing in with an identity works only with Azure Database for PostgreSQL, through Azure Container Apps' address for tokens.
 - The API stops listening as soon as it is asked to stop. Whoever sends it requests has to know that first.
 - If the database refuses the sign-in, the API answers 500 and the worker ends with 1.
 - A misspelt setting is passed over without a word, and the normal value counts.

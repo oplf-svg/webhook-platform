@@ -19,7 +19,7 @@ public static partial class Api
             server.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(5);
         });
 
-        var source = Database.Open(Setting("PLATFORM_DATABASE"), "api");
+        var source = Database.Open(name => builder.Configuration[name], "api");
         builder.Services.AddSingleton(source);
         builder.Services.AddSingleton(FeedFile.Read(Setting("PLATFORM_FEEDS")));
         builder.Services.AddSingleton(clock ?? TimeProvider.System);

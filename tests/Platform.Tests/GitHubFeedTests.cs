@@ -28,7 +28,7 @@ public sealed class GitHubFeedTests(TestDatabase database) : IClassFixture<TestD
     readonly string _feeds = Path.Combine(Path.GetTempPath(), $"feeds-{Guid.NewGuid():N}.json");
     readonly HttpClient _client = new();
     readonly List<WebApplication> _apps = [];
-    readonly NpgsqlDataSource _source = Database.Open(database.Connection, "test");
+    readonly NpgsqlDataSource _source = Database.OpenWithPassword(database.Connection, "test");
     readonly Clock _clock = new();
     EventWorker _worker = null!;
     Uri _address = null!;
@@ -57,7 +57,7 @@ public sealed class GitHubFeedTests(TestDatabase database) : IClassFixture<TestD
 
     async Task<Uri> StartAsync(string connection, bool live)
     {
-        string[] settings = [$"--PLATFORM_DATABASE={connection}", $"--PLATFORM_FEEDS={_feeds}", "--urls=http://127.0.0.1:0"];
+        string[] settings = [$"--PLATFORM_DATABASE={connection}", "--PLATFORM_DATABASE_SIGN_IN=password", $"--PLATFORM_FEEDS={_feeds}", "--urls=http://127.0.0.1:0"];
         var app = Platform.Api.Api.Build(live ? [.. settings, $"--PLATFORM_LIVE_REPOSITORY={Repository}", $"--PLATFORM_LIVE_ORIGINS={Site},https://other.example"] : settings, _clock);
         _apps.Add(app);
         await app.StartAsync();

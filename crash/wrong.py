@@ -70,6 +70,7 @@ def wrong_code():
     signature, envelope, feeds = "src/Platform.Core/Signature.cs", "src/Platform.Core/Envelope.cs", "src/Platform.Core/Feeds.cs"
     receiver, api, worker = "src/Platform.Api/Receiver.cs", "src/Platform.Api/Api.cs", "src/Platform.Worker/EventWorker.cs"
     settings, database, ledger = "src/Platform.Worker/WorkerSettings.cs", "src/Platform.Data/Database.cs", "src/Platform.Data/Ledger.cs"
+    tokens = "src/Platform.Data/EntraTokens.cs"
 
     def change(name, what, noticed_by, file, *changes, steps=""):
         return Wrong(name, what, noticed_by, file, changes, steps=steps)
@@ -165,6 +166,34 @@ def wrong_code():
         change("order.twice_the_same_name", "Of a name that stands twice, the last one counts", (quick,), "src/Platform.Core/Order.cs", ("AllowDuplicateProperties = false", "AllowDuplicateProperties = true")),
         change("order.another_end", "Something comes out of reading that is neither an order nor unreadable", (quick,), "src/Platform.Core/Order.cs", ("problem is JsonException or InvalidOperationException", "problem is JsonException")),
         change("order.repeats_what_it_got", "A reason repeats what stood in the event", (quick,), "src/Platform.Core/Order.cs", ('throw new UnreadableException("not a type that is known")', 'throw new UnreadableException("not a type that is known: " + Text(root, "type"))')),
+        # Signing in to the database.
+        change("sign_in.password_by_default", "Without the setting, the program signs in with a password", (quick,), database,
+               ('switch (setting("PLATFORM_DATABASE_SIGN_IN"))', 'switch (setting("PLATFORM_DATABASE_SIGN_IN") ?? "password")')),
+        change("sign_in.password_where_there_is_an_identity", "Where Container Apps gives an identity, a password still works", (quick,), database,
+               ('''                if (!string.IsNullOrEmpty(setting("IDENTITY_ENDPOINT")) || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("IDENTITY_ENDPOINT"))
+                    || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CONTAINER_APP_NAME")))
+                    throw new InvalidOperationException("PLATFORM_DATABASE_SIGN_IN is \\"password\\", but this program has an identity: here it signs in with that.");
+''', "")),
+        change("sign_in.password_in_azure", "A server in Azure is signed in to with a password", (quick,), database,
+               ("if (Server.Azure.MayHaveToken(new NpgsqlConnectionStringBuilder(connection).Host ?? \"\"))", "if (connection.Length == 0)")),
+        change("sign_in.any_server", "The token goes to whatever server the connection string names", (quick,), database,
+               ("host.Contains(',', StringComparison.Ordinal) || !server.MayHaveToken(host)", "host.Length == 0")),
+        change("sign_in.own_root", "A root certificate of anybody's may vouch for the server", (quick,), database,
+               ("if (!string.IsNullOrEmpty(settings.RootCertificate) && !server.OwnRoot)", "if (!string.IsNullOrEmpty(settings.RootCertificate) && settings.RootCertificate.Length == 0)")),
+        change("token.follows_redirects", "The identity's header follows wherever the platform's answer points", (quick,), tokens,
+               ("AllowAutoRedirect = false", "AllowAutoRedirect = true")),
+        change("sign_in.less_than_verify_full", "The token may go to a server whose name was not checked", (quick,), database,
+               ("if (settings.SslMode != SslMode.VerifyFull)", "if (settings.SslMode < SslMode.Require)")),
+        change("sign_in.any_address_for_tokens", "The identity's header may go to any address", (quick,), database,
+               ("\n        && (uri.Host == \"localhost\" || IPAddress.TryParse(uri.Host.Trim('[', ']'), out var address) && IPAddress.IsLoopback(address))", "")),
+        change("sign_in.one_token_for_all", "One token serves every connection, also after it ran out", (quick,), database,
+               ("builder.UsePasswordProvider(_ => throw new NotSupportedException(\"This program opens connections only asynchronously.\"), (_, cancel) => tokens.GetAsync(cancel));",
+                "builder.UsePeriodicPasswordProvider((_, cancel) => tokens.GetAsync(cancel), TimeSpan.FromDays(1), TimeSpan.FromSeconds(5));")),
+        change("token.any_text", "Whatever the answer holds is sent as the password", (quick,), tokens, ("return token.Length is > 0 and <= 16 * 1024 && token.Split", "return token.Length > 0 || token.Split")),
+        change("token.repeats_the_answer", "The message repeats the platform's answer, which may hold a token", (quick,), tokens,
+               ('but {(int)response.StatusCode}", null)', 'but {(int)response.StatusCode}: {System.Text.Encoding.UTF8.GetString(body)}", null)')),
+        change("token.no_trouble", "Without a token the program breaks instead of trying again", (quick,), tokens, (": NpgsqlException(message, inner);", ": Exception(message, inner);")),
+        change("token.another_header", "The header that proves the program may has the name that other platforms use", (quick,), tokens, ('TryAddWithoutValidation("X-IDENTITY-HEADER", header)', 'TryAddWithoutValidation("Metadata", header)')),
         # GitHub's deliveries and the page "live".
         change("github.any_signature", "GitHub's signature is not looked at", (quick, steps), "src/Platform.Core/GitHub.cs",
                ("right |= CryptographicOperations.FixedTimeEquals(Of(secret, body), Signature);", "right |= Signature.Length > 0;"), steps="test_github_1"),
