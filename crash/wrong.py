@@ -71,6 +71,7 @@ def wrong_code():
     receiver, api, worker = "src/Platform.Api/Receiver.cs", "src/Platform.Api/Api.cs", "src/Platform.Worker/EventWorker.cs"
     settings, database, ledger = "src/Platform.Worker/WorkerSettings.cs", "src/Platform.Data/Database.cs", "src/Platform.Data/Ledger.cs"
     tokens, roles = "src/Platform.Data/EntraTokens.cs", "src/Platform.Data/Roles.cs"
+    aws, dynamo, aws_settings, store = "src/Platform.Lambda/Receiver.cs", "src/Platform.Lambda/Dynamo.cs", "src/Platform.Lambda/Settings.cs", "src/Platform.Lambda/Store.cs"
 
     def change(name, what, noticed_by, file, *changes, steps=""):
         return Wrong(name, what, noticed_by, file, changes, steps=steps)
@@ -213,6 +214,32 @@ def wrong_code():
                ('is { Length: > 0 } way && way != "entra"', 'is { Length: > 0 } way && way == "never"'), ('"PLATFORM_DATABASE_SIGN_IN" => "entra",', '"PLATFORM_DATABASE_SIGN_IN" => setting("PLATFORM_DATABASE_SIGN_IN"),')),
         change("roles.identities_swapped", "The migration's role is known by the app's identity, and the app's by the migration's", (quick,), roles,
                ("(plan.Migration, plan.MigrationObject), (plan.App, plan.AppObject)", "(plan.Migration, plan.AppObject), (plan.App, plan.MigrationObject)")),
+        # The receiver on AWS.
+        change("aws.id_from_the_header", "On AWS a delivery is kept under the id that came with it, which nobody signed", (quick,), aws,
+               ("arrival = new Arrival(Convert.ToHexStringLower(SHA256.HashData(request.Body)), now, Run.Read(request.Body, now), null);", "arrival = new Arrival(delivery.Id, now, Run.Read(request.Body, now), null);")),
+        change("aws.any_signature", "On AWS GitHub's signature is not looked at", (quick,), aws, ("if (!delivery.IsSignedBy(", "if (request.Body.Length < 0 && !delivery.IsSignedBy(")),
+        change("aws.any_origin", "On AWS every page may read the newest runs in a browser", (quick,), aws, ("settings.Origins.Contains(origin)", "origin.Length > 0")),
+        change("aws.the_other_cloud", "The receiver on AWS lets a site of another cloud read it", (quick,), aws_settings, ("\n                || !uri.Host.EndsWith(\".cloudfront.net\", StringComparison.Ordinal)", "")),
+        change("aws.no_vary", "On AWS a cache may give one origin's permission to another", (quick,), aws, ('new List<(string, string)> { ("vary", "Origin"), ', "new List<(string, string)> { ")),
+        change("aws.every_time", "On AWS each question reaches the store", (quick,), aws, ("(_current.Result.Text is null ? Failed : Fresh)", "TimeSpan.Zero")),
+        change("aws.says_the_body", "On AWS the log says what the body said", (quick,), aws, ('$"{settings.Feed} {arrival.Fingerprint}: {taken}', '$"{settings.Feed} {System.Text.Encoding.UTF8.GetString(request.Body)}: {taken}')),
+        change("aws.rank_unpadded", "The attempt is written without zeros in front, so attempt 10 counts less than attempt 2", (quick,), store, ("{run.Attempt:D4}", "{run.Attempt}")),
+        change("aws.not_once", "DynamoDB keeps the same body twice", (quick,), dynamo,
+               ('''new() { Put = new Put { TableName = table, Item = Delivery(arrival), ConditionExpression = "attribute_not_exists(pk)" } };''', "new() { Put = new Put { TableName = table, Item = Delivery(arrival) } };")),
+        change("aws.backwards", "On DynamoDB a run moves back", (quick,), dynamo, ('ConditionExpression = "attribute_not_exists(pk) OR attribute_not_exists(#rank) OR #rank < :rank"', 'ConditionExpression = "attribute_not_exists(pk) OR attribute_not_exists(#rank) OR #attempt > :attempt"')),
+        change("aws.not_counted", "On DynamoDB a delivery that says something older is not counted", (quick,), dynamo, ('UpdateExpression = "ADD seen :one",', 'UpdateExpression = "ADD seen :zero",'), ('ExpressionAttributeValues = new() { [":one"] = new() { N = "1" } },', 'ExpressionAttributeValues = new() { [":zero"] = new() { N = "0" } },')),
+        change("aws.forks_shown", "On DynamoDB the runs of a fork's pull request are shown", (quick,), dynamo, ("if (run.FromFork)\n", "if (run.FromFork && run.Id < 0)\n")),
+        change("aws.gives_up_on_a_conflict", "When two copies write one run at once, the one that DynamoDB cancelled is lost", (quick,), dynamo, ("const int Tries = 5;", "const int Tries = 1;")),
+        change("aws.ping_twice", "On DynamoDB a ping or a body set aside is kept twice", (quick,), dynamo,
+               ('await client.PutItemAsync(new PutItemRequest { TableName = table, Item = Delivery(arrival), ConditionExpression = "attribute_not_exists(pk)" }, cancel);', "await client.PutItemAsync(new PutItemRequest { TableName = table, Item = Delivery(arrival) }, cancel);")),
+        change("aws.made_up_names", "On AWS every made-up feed is a line of its own in the log", (quick,), aws,
+               ('var key = $"{(feed == settings.Feed ? feed : "a feed that does not exist")}: {reason ?? result}";', 'var key = $"{feed}: {reason ?? result}";')),
+        change("aws.keeps_a_broken_reading", "On AWS a reading of the newest runs that ran out of time stops the page for good", (quick,), aws, ("(!_current.IsCompletedSuccessfully || ", "("),
+               ("        catch (Exception problem)\n        {\n            // Any reason, also a time", "        catch (Exception problem) when (problem is not OperationCanceledException)\n        {\n            // Any reason, also a time")),
+        change("aws.reasons_swapped", "On DynamoDB the reasons of a cancelled transaction are read the other way round", (quick,), dynamo,
+               ("when (Reason(problem, 0) == Failed)\n        {\n            return Taken.Already;\n        }\n        catch (TransactionCanceledException problem) when (Reason(problem, 1) == Failed)",
+                "when (Reason(problem, 1) == Failed)\n        {\n            return Taken.Already;\n        }\n        catch (TransactionCanceledException problem) when (Reason(problem, 0) == Failed)")),
+        change("aws.oldest_first", "On DynamoDB the page gets the oldest runs", (quick,), dynamo, ("ScanIndexForward = false,", "ScanIndexForward = true,")),
         # GitHub's deliveries and the page "live".
         change("github.any_signature", "GitHub's signature is not looked at", (quick, steps), "src/Platform.Core/GitHub.cs",
                ("right |= CryptographicOperations.FixedTimeEquals(Of(secret, body), Signature);", "right |= Signature.Length > 0;"), steps="test_github_1"),

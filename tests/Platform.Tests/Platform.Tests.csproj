@@ -10,5 +10,6 @@
     <PackageReference Include="xunit.v3" />
     <ProjectReference Include="../../src/Platform.Api/Platform.Api.csproj" />
     <ProjectReference Include="../../src/Platform.Worker/Platform.Worker.csproj" />
+    <ProjectReference Include="../../src/Platform.Lambda/Platform.Lambda.csproj" />
   </ItemGroup>
 </Project>

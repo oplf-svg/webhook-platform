@@ -1,9 +1,9 @@
-# The API and the worker in one image. What it promises stands in docs/container.md.
+# The API and the worker in one image, and the receiver for AWS Lambda. What it promises stands in docs/container.md.
 #
 # Nothing is run while it is built: no shell, no package manager, no network. So the files in it are the very files that the
 # tests ran against, and for another kind of processor only the base is another one.
 #
-# .github/scripts/image.sh builds it. The folder that it sends to Docker holds api/, worker/, certificates/ and licenses/,
+# .github/scripts/image.sh builds it. The folder that it sends to Docker holds api/, worker/, lambda/, certificates/ and licenses/,
 # nothing else.
 
 # Microsoft's ASP.NET runtime without a shell. The fingerprint names a list that holds linux/amd64 and linux/arm64.
@@ -11,6 +11,8 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0.15-noble-chiseled@sha256:7c625e44e5d58
 
 COPY api/ /app/api/
 COPY worker/ /app/worker/
+# Never started here: the deploy on AWS takes these files out of the signed image, zips them and gives them to Lambda's own .NET.
+COPY lambda/ /app/lambda/
 
 # The roots of clouds that are in no public list, one file for each: they are not secret. Without them somebody would sooner
 # or later switch off the check who the database is. image_look.py knows the fingerprint of each.
