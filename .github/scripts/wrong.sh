@@ -3,6 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
+# tests.sh runs it too, in another job: an error that is lost here is seen there.
+python3 .github/scripts/test_red.py Red
 bash .github/scripts/prepare.sh
 cd crash
 ../build/venv/bin/python wrong.py "$@"
