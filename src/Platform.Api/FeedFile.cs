@@ -19,7 +19,8 @@ static class FeedFile
         RespectNullableAnnotations = true,
     };
 
-    sealed record Entry(string Name, string Shop, IReadOnlyList<string> Secrets);
+    // "scheme" is left out for a feed that signs as Standard Webhooks says, and is "github" for one that GitHub signs.
+    sealed record Entry(string Name, string Shop, IReadOnlyList<string> Secrets, string? Scheme = null);
 
     sealed record Content(IReadOnlyList<Entry> Feeds);
 
@@ -36,6 +37,11 @@ static class FeedFile
             throw new ArgumentException("The file with the feeds cannot be read.");
         }
 
-        return new Feeds(content.Feeds.Select(entry => new Feed(entry.Name, entry.Shop, [.. entry.Secrets.Select(Feeds.ReadSecret)])));
+        return new Feeds(content.Feeds.Select(entry => entry.Scheme switch
+        {
+            null => new Feed(entry.Name, entry.Shop, [.. entry.Secrets.Select(Feeds.ReadSecret)]),
+            "github" => new Feed(entry.Name, entry.Shop, [.. entry.Secrets.Select(Feeds.ReadGitHubSecret)], Scheme.GitHub),
+            _ => throw new ArgumentException("A feed has a scheme that is not known."),
+        }));
     }
 }

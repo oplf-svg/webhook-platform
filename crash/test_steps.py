@@ -1,15 +1,19 @@
 """One thing goes wrong at a time, mostly at a place that is known. The numbers are those of the table in docs/contract.md."""
 
+import collections
 import concurrent.futures
+import json
 import re
 import shutil
 import threading
 import time
+import urllib.request
+import uuid
 
 import pytest
 
 import count
-from feed import FORGERIES, Courier, Event, Sender, order
+from feed import FORGERIES, Courier, Event, Feed, Sender, github_feed, github_signed, order, run_body
 from world import BUILD, ROOT, Line, Slot, free_port, wait_until
 
 POISON = "worker.read.POISON:kill:1"
@@ -443,3 +447,130 @@ def test_the_build_for_production_has_no_faults(make_world, sent, make_sender, f
     check(world, sent)
     assert world.reached() == []
     assert api.alive and worker.alive
+
+
+# GitHub's deliveries, for the page "live". GitHub signs only the body, so these are the attacks that are left: a delivery that
+# comes again, a recorded body under a new id, a forged one, and many at once.
+
+def runs(world):
+    return {run: (attempt, status, conclusion, updated, seen) for run, attempt, status, conclusion, updated, seen in world.ask(
+        "select run_id, attempt, status, conclusion, to_char(updated_at at time zone 'UTC', 'HH24:MI:SS'), seen from runs where repository = 'oplf-svg/cloud-labs'")}
+
+
+def github_world(make_world, **settings):
+    hub, shop = github_feed(), Feed("north-web", "north")
+    world = make_world(with_feeds=[shop, hub], **settings)
+    return world, hub, shop
+
+
+def deliver(courier, hub, body, id=None, secret=None):
+    """Until the API answers, as GitHub would not: it tries once, and a person sends again. Returns the answer and the id."""
+    id = id or str(uuid.uuid4())
+    for _ in range(100):
+        status, _ = courier.post(f"/hooks/{hub.name}", github_signed(secret or hub.secret, id, body), body)
+        if status not in (None, 503):
+            return status, id
+        time.sleep(0.1)
+    raise AssertionError("never answered")
+
+
+def life_of_runs(numbers):
+    """Each run starts, goes on and ends; the bodies in the order GitHub sends them."""
+    return [(run, run_body(run, status=status, conclusion=conclusion, updated=f"2026-12-01T02:{20 + step:02}:00Z"))
+            for run in numbers for step, (status, conclusion) in enumerate([("requested", None), ("in_progress", None), ("completed", "success" if run % 3 else "failure")])]
+
+
+def test_github_1_again_recorded_and_forged(make_world):
+    world, hub, shop = github_world(make_world)
+    world.api()
+    world.worker()
+    courier = Courier(world.ports, 1)
+    life = life_of_runs(range(1, 9))
+    seen = collections.Counter()
+    # Half of the runs come in the order of their states, the other half the other way round.
+    for run, body in [one for one in life if one[0] <= 4] + [one for one in reversed(life) if one[0] > 4]:
+        status, id = deliver(courier, hub, body)
+        assert status == 202
+        seen[run] += 1
+        # GitHub's own "Redeliver": the same id, already here.
+        assert deliver(courier, hub, body, id)[0] == 200
+    # Every body recorded on the way, sent again under new ids: already here, whatever its id.
+    for run, body in life:
+        assert deliver(courier, hub, body)[0] == 200
+    # Forged: another secret, the secret of the shop of this world, a changed body.
+    late = run_body(1, status="completed", conclusion="failure", updated="2026-12-01T09:00:00Z")
+    for secret in (b"x" * 64, shop.secret):
+        assert deliver(courier, hub, late, secret=secret)[0] == 401
+    # The shop signs GitHub's way with its own secret, to its own feed: that way has no time to check, and is not open to it.
+    status, _ = courier.post(f"/hooks/{shop.name}", github_signed(shop.secret, str(uuid.uuid4()), late), late)
+    assert status == 400
+    status, _ = courier.post(f"/hooks/{hub.name}", github_signed(hub.secret, str(uuid.uuid4()), life[0][1]), life[-1][1])
+    assert status == 401
+    world.settle()
+    assert world.ask("select count(*), count(*) filter (where state = 'done') from inbox") == [(len(life), len(life))]
+    assert runs(world) == {run: (1, "completed", "success" if run % 3 else "failure", "02:22:00", seen[run]) for run in range(1, 9)}
+
+
+@pytest.mark.parametrize("point", ["worker.after_mark", "worker.after_effect", "worker.after_commit"])
+def test_github_2_the_worker_is_killed(make_world, point):
+    world, hub, shop = github_world(make_world)
+    world.api()
+    doomed = world.worker("doomed", [f"{point}:kill:3"])
+    courier = Courier(world.ports, 2)
+    life = life_of_runs(range(1, 5))
+    for _, body in life:
+        assert deliver(courier, hub, body)[0] == 202
+    assert doomed.wait() == -9
+    assert world.reached() == [(doomed.pid, point, "kill")]
+    world.worker("next")
+    world.settle()
+    # Each delivery counted once, also the one that was worked on when the worker died.
+    assert runs(world) == {run: (1, "completed", "success" if run % 3 else "failure", "02:22:00", 3) for run in range(1, 5)}
+
+
+def test_github_3_a_flood(make_world):
+    world, hub, _ = github_world(make_world, PLATFORM_LIVE_REPOSITORY="oplf-svg/cloud-labs", PLATFORM_LIVE_ORIGINS="https://site.example")
+    api = world.api()
+    world.worker()
+    port = world.ports[0]
+    over = threading.Event()
+    refused = collections.Counter()
+
+    def forger(number):
+        courier = Courier([port], 100 + number)
+        body = run_body(1, status="completed", conclusion="failure", updated="2026-12-01T09:00:00Z")
+        while not over.is_set():
+            # A wrong signature, headers that GitHub would never send, and a body that is too large.
+            for kind, headers, sent in (("forged", github_signed(b"y" * 64, str(uuid.uuid4()), body), body), ("malformed", {"x-github-delivery": "1", "x-hub-signature-256": "sha256=0"}, body),
+                                        ("large", github_signed(hub.secret, str(uuid.uuid4()), body), b"z" * (256 * 1024 + 1))):
+                status, _ = courier.post(f"/hooks/{hub.name}", headers, sent)
+                refused[kind, status] += 1
+
+    def reader():
+        while not over.is_set():
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/live.json", timeout=10) as answer:
+                refused["live", answer.status] += 1
+                runs = json.loads(answer.read())["runs"]
+                # Only real runs, and nothing of what the forgers sent.
+                assert all(run["run"] in range(1, 6) and run["updated_at"] != "2026-12-01T09:00:00Z" for run in runs), runs
+
+    with concurrent.futures.ThreadPoolExecutor(24) as pool:
+        attackers = [pool.submit(forger, number) for number in range(16)] + [pool.submit(reader) for _ in range(8)]
+        courier = Courier([port], 3)
+        life = life_of_runs(range(1, 6))
+        for _, body in life:
+            assert deliver(courier, hub, body)[0] == 202
+        time.sleep(5)
+        over.set()
+        for attacker in attackers:
+            attacker.result()
+    # Every forged request was refused, none of them got as far as the database, and the real ones are all there.
+    # Each kind got its own answer. No answer at all is allowed only for a body that is too large, which may be cut off unread.
+    assert {kind for kind in refused if kind[0] != "live"} == {("forged", 401), ("malformed", 400)} | {("large", status) for status in (413, None) if ("large", status) in refused}, refused
+    assert refused["forged", 401] > 1000 and refused["live", 200] > 100, refused
+    assert api.alive
+    world.settle()
+    assert world.ask("select count(*) from inbox") == [(len(life),)]
+    assert world.ask("select count(*) from conflicts") == [(0,)]
+    assert runs(world) == {run: (1, "completed", "success" if run % 3 else "failure", "02:22:00", 3) for run in range(1, 6)}
+

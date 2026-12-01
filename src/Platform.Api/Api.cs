@@ -26,6 +26,12 @@ public static partial class Api
         builder.Services.AddSingleton<Inbox>();
         builder.Services.AddSingleton<Refusals>();
         builder.Services.AddSingleton<Receiver>();
+        // The page "live" of the site reads the newest runs of one repository. Without that setting there is no such address.
+        var live = builder.Configuration["PLATFORM_LIVE_REPOSITORY"] is { Length: > 0 } repository
+            ? !System.Text.RegularExpressions.Regex.IsMatch(repository, @"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}\z")
+                ? throw new InvalidOperationException("PLATFORM_LIVE_REPOSITORY has to be owner/name, as GitHub writes it.")
+                : new LiveFeed(new Live(source), repository, Origins(Setting("PLATFORM_LIVE_ORIGINS")), clock ?? TimeProvider.System)
+            : null;
 
         var app = builder.Build();
         // Made now, so that a setting, a feed or a statement that is missing stops the start and not the first event.
@@ -33,6 +39,8 @@ public static partial class Api
         inbox.ReadyToStore();
         var receiver = app.Services.GetRequiredService<Receiver>();
         app.MapPost("/hooks/{feed}", receiver.ReceiveAsync);
+        if (live is not null)
+            app.MapGet("/live.json", live.AnswerAsync);
         app.MapGet("/health/live", () => Results.Ok());
         app.MapGet("/health/ready", async () =>
         {
@@ -48,6 +56,19 @@ public static partial class Api
             }
         });
         return app;
+
+        // Only whole origins of the site, each exactly as a browser sends it.
+        static IReadOnlySet<string> Origins(string text)
+        {
+            var origins = text.Split(',', StringSplitOptions.TrimEntries);
+            foreach (var origin in origins)
+            {
+                if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || uri.GetLeftPart(UriPartial.Authority) != origin)
+                    throw new InvalidOperationException("PLATFORM_LIVE_ORIGINS has to be origins of the form https://host, separated by commas.");
+            }
+
+            return origins.ToHashSet(StringComparer.Ordinal);
+        }
 
         string Setting(string name) =>
             builder.Configuration[name] is { Length: > 0 } value ? value : throw new InvalidOperationException($"{name} is not set.");

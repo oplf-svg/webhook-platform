@@ -253,7 +253,7 @@ class World:
             admin.execute(f"create database {self.database} owner {self.user}")
         self.feeds_file = folder / "feeds.json"
         self.feeds_file.touch(mode=0o600)
-        self.feeds_file.write_text(json.dumps({"feeds": [{"name": feed.name, "shop": feed.shop, "secrets": [feed.written()]} for feed in feeds]}), encoding="utf-8")
+        self.feeds_file.write_text(json.dumps({"feeds": [{"name": feed.name, "shop": feed.shop, "secrets": [feed.written()]} | ({"scheme": "github"} if feed.scheme == "github" else {}) for feed in feeds]}), encoding="utf-8")
         migrate = self._start("migrate", "worker", ["migrate"], [])
         assert migrate.wait() == 0, migrate.log.read_text(encoding="utf-8")
         self.net = net

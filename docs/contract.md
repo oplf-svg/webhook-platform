@@ -38,6 +38,8 @@ comes from the feed whose secret signed it, never from the text.
 A feed has to repeat an event until it gets 202, 200 or 409. Whatever is refused is said in the log, with the feed and the
 reason, but at most once a minute for each: a feed with a wrong secret must not go unnoticed, and nobody may fill the log.
 
+Deliveries of GitHub, and the page that reads the runs they tell about, stand on [a page of their own](contract-github.md).
+
 ## The inbox
 
 Every event is one row of `inbox`. These columns are fixed, because the tests look at them from outside and the wrong
