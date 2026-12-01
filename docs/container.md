@@ -11,17 +11,34 @@ fingerprint, never by a name that somebody could move.
 
 The entry point is always `/usr/bin/dotnet`. What comes after it says which program runs.
 
-| | API | Worker | Migration |
-|---|---|---|---|
-| Words | `/app/api/Platform.Api.dll`, also when there are none | `/app/worker/Platform.Worker.dll` | the same, and `migrate` |
-| Copies | as many as you like | as many as you like | one. A second one waits 2 seconds for the lock, fails and changes nothing |
-| Port | 8080, HTTP without TLS. Something has to stand in front of it | none | none |
-| Alive | `GET /health/live` answers 200 and asks nobody | it runs | its exit code |
-| Ready | `GET /health/ready` answers 200, or 503 without the database, the tables or a right. 503 does not mean "start me again" | | |
-| Asked to stop (SIGTERM) | It takes nothing new and finishes what it has, in at most 30 seconds | It finishes its events and takes no other one, in at most 15 seconds | It does not react and has to be killed. Everything is one transaction, so nothing is half done |
-| Exit code 0 | It was asked to stop | It was asked to stop and has finished | Done, or there was nothing to do |
-| Exit code 1 | | One of its loops broke, for example because there are no tables, or it did not finish in time | |
-| Exit code 2 | | It does not know the words | It does not know the words |
+| | API | Worker | Migration | Roles (Azure only) |
+|---|---|---|---|---|
+| Words | `/app/api/Platform.Api.dll`, also when there are none | `/app/worker/Platform.Worker.dll` | the same, and `migrate` | the same, and `roles` |
+| Copies | as many as you like | as many as you like | one. A second one waits 2 seconds for the lock, fails and changes nothing | one at a time. Run it before the first migration and after each one that brings a table |
+| Port | 8080, HTTP without TLS. Something has to stand in front of it | none | none | none |
+| Alive | `GET /health/live` answers 200 and asks nobody | it runs | its exit code | its exit code |
+| Ready | `GET /health/ready` answers 200, or 503 without the database, the tables or a right. 503 does not mean "start me again" | | | |
+| Asked to stop (SIGTERM) | It takes nothing new and finishes what it has, in at most 30 seconds | It finishes its events and takes no other one, in at most 15 seconds | It does not react and has to be killed. Everything is one transaction, so nothing is half done | It does not react. Started again, it does all again, and the app's rights are one transaction |
+| Exit code 0 | It was asked to stop | It was asked to stop and has finished | Done, or there was nothing to do | Done. Any other code: it broke |
+| Exit code 1 | | One of its loops broke, for example because there are no tables, or it did not finish in time | | |
+| Exit code 2 | | It does not know the words | It does not know the words | It does not know the words |
+
+`roles` is for Azure Database for PostgreSQL that takes Microsoft Entra tokens only. Two parts, each signed in with a token of its
+own identity, as with `entra` below:
+
+1. As the server's Entra administrator (`PLATFORM_ROLES_ADMIN`, its client id `PLATFORM_ROLES_ADMIN_IDENTITY`), in the database
+   `postgres`: the roles of the migration (the `Username` of `PLATFORM_DATABASE`, its object id
+   `PLATFORM_ROLES_MIGRATION_OBJECT_ID`) and of the app (`PLATFORM_ROLES_APP`, `PLATFORM_ROLES_APP_OBJECT_ID`) through Azure's
+   `pgaadauth_create_principal_with_oid`, if they are not there; the database (the `Database` of `PLATFORM_DATABASE`), if it is
+   not there; and in it, the right of the migration to make tables in `public`, so that they are its own, and of the app to
+   look into it. The three names are small letters, digits, `-` and `_`, and none of PostgreSQL's or Azure's own.
+2. As the migration (`PLATFORM_DATABASE_IDENTITY`), in that database: the app's rights on each table that exists (`Roles.OfTheApp`),
+   after all of its rights on tables that the migration gave were taken back (rights that somebody else gave stay). Never
+   delete, and not the migration's own `schema_files`. The right to look into `public` comes in the first part.
+
+It changes no role's attributes, makes no password and says no token. The three names and the three identities have to differ.
+The migration's name and identity are the same settings that `migrate` takes; the others are its own. Making the database may take
+as long as it takes; every other statement has the platform's few seconds. When it breaks, it ends with any code but 0.
 
 Any other code means that it broke. The same crash can have another number on another kind of machine, so do not compare it
 with one.

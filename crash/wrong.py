@@ -70,7 +70,7 @@ def wrong_code():
     signature, envelope, feeds = "src/Platform.Core/Signature.cs", "src/Platform.Core/Envelope.cs", "src/Platform.Core/Feeds.cs"
     receiver, api, worker = "src/Platform.Api/Receiver.cs", "src/Platform.Api/Api.cs", "src/Platform.Worker/EventWorker.cs"
     settings, database, ledger = "src/Platform.Worker/WorkerSettings.cs", "src/Platform.Data/Database.cs", "src/Platform.Data/Ledger.cs"
-    tokens = "src/Platform.Data/EntraTokens.cs"
+    tokens, roles = "src/Platform.Data/EntraTokens.cs", "src/Platform.Data/Roles.cs"
 
     def change(name, what, noticed_by, file, *changes, steps=""):
         return Wrong(name, what, noticed_by, file, changes, steps=steps)
@@ -194,6 +194,25 @@ def wrong_code():
                ('but {(int)response.StatusCode}", null)', 'but {(int)response.StatusCode}: {System.Text.Encoding.UTF8.GetString(body)}", null)')),
         change("token.no_trouble", "Without a token the program breaks instead of trying again", (quick,), tokens, (": NpgsqlException(message, inner);", ": Exception(message, inner);")),
         change("token.another_header", "The header that proves the program may has the name that other platforms use", (quick,), tokens, ('TryAddWithoutValidation("X-IDENTITY-HEADER", header)', 'TryAddWithoutValidation("Metadata", header)')),
+        # The program "roles".
+        change("roles.may_delete", "The app may delete what has arrived", (quick,), roles, ('("inbox", "select, insert, update")', '("inbox", "select, insert, update, delete")')),
+        change("roles.keeps_what_was_there", "A right that the app had before stays", (quick,), roles, ('        await Run($"revoke all on all tables in schema public from {app}");\n', "")),
+        change("roles.the_migration_s_own_table", "The app may read the migration's own table", (quick,), roles, ('        ("orders", "select, insert"),\n', '        ("orders", "select, insert"),\n        ("schema_files", "select"),\n')),
+        change("roles.forgets_a_table", "A table of the migrations is not in the list, and the app is refused there", (quick,), roles, ('        ("totals", "select, insert, update"),\n', "")),
+        change("roles.tables_not_the_migration_s", "The migration may not make tables, so the administrator's are the only ones", (quick,), roles, ("grant usage, create on schema public to", "grant usage on schema public to")),
+        change("roles.administrator_in_the_database", "The administrator makes the roles in the platform's database, where Azure's functions are not", (quick,), roles,
+               ('As(setting, Admin, "postgres", AdminClient)', "As(setting, Admin, Database, AdminClient)")),
+        change("roles.grants_as_the_administrator", "The grants are given as the administrator, not as the owner of the tables", (quick,), roles,
+               ("As(setting, Migration, Database, MigrationClient)", "As(setting, Admin, Database, AdminClient)")),
+        change("roles.one_token_for_both", "The administrator signs in with the migration's token", (quick,), roles,
+               ('As(setting, Admin, "postgres", AdminClient), As(setting, Admin, Database, AdminClient)', 'As(setting, Admin, "postgres", MigrationClient), As(setting, Admin, Database, MigrationClient)')),
+        change("roles.unquoted", "Names are written into SQL without quotes, and Azure's names with '-' break it", (quick,), roles, ('? $"\\"{name}\\""', '? name')),
+        change("roles.app_may_not_look_in", "The app's right to look into public is given by the migration, which cannot, and nobody hears that", (quick,), roles,
+               ('; grant usage on schema public to {Quoted(plan.App)}"', '"')),
+        change("roles.with_a_password", "roles signs in with a password where the setting says so", (quick,), roles,
+               ('is { Length: > 0 } way && way != "entra"', 'is { Length: > 0 } way && way == "never"'), ('"PLATFORM_DATABASE_SIGN_IN" => "entra",', '"PLATFORM_DATABASE_SIGN_IN" => setting("PLATFORM_DATABASE_SIGN_IN"),')),
+        change("roles.identities_swapped", "The migration's role is known by the app's identity, and the app's by the migration's", (quick,), roles,
+               ("(plan.Migration, plan.MigrationObject), (plan.App, plan.AppObject)", "(plan.Migration, plan.AppObject), (plan.App, plan.MigrationObject)")),
         # GitHub's deliveries and the page "live".
         change("github.any_signature", "GitHub's signature is not looked at", (quick, steps), "src/Platform.Core/GitHub.cs",
                ("right |= CryptographicOperations.FixedTimeEquals(Of(secret, body), Signature);", "right |= Signature.Length > 0;"), steps="test_github_1"),

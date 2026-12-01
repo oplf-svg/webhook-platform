@@ -20,6 +20,11 @@ switch (args)
             await Migrator.ApplyAsync(source, CancellationToken.None);
         return 0;
 
+    case ["roles"]:
+        await Roles.RunAsync(Setting, CancellationToken.None);
+        await Console.Out.WriteLineAsync("The roles are made.");
+        return 0;
+
     case []:
         builder.Services.AddSingleton(Database.Open(Setting, "worker"));
         builder.Services.AddSingleton(WorkerSettings.Read(builder.Configuration));
@@ -35,6 +40,6 @@ switch (args)
         return worker.ExecuteTask is { IsCompletedSuccessfully: true } ? 0 : 1;
 
     default:
-        await Console.Error.WriteLineAsync("There are two ways to start this: with \"migrate\", or with nothing.");
+        await Console.Error.WriteLineAsync("There are three ways to start this: with \"migrate\", with \"roles\", or with nothing.");
         return 2;
 }

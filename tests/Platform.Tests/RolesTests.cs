@@ -1,0 +1,245 @@
+using System.Text.RegularExpressions;
+using Npgsql;
+using Platform.Data;
+using Xunit;
+
+namespace Platform.Tests;
+
+/// <summary>The program "roles": who signs in where, and with which token. Without a database.</summary>
+public sealed partial class RolesTests : IDisposable
+{
+    const string Admin = "11111111-1111-4111-8111-111111111111";
+    const string Migration = "22222222-2222-4222-8222-222222222222";
+    const string MigrationObject = "33333333-3333-4333-8333-333333333333";
+    const string AppObject = "44444444-4444-4444-8444-444444444444";
+    readonly string _root = Path.Combine(Path.GetTempPath(), $"roles-{Guid.NewGuid():N}.pem");
+
+    public void Dispose() => File.Delete(_root);
+
+    static Func<string, string?> Settings(string connection = "Host=psql-live.postgres.database.azure.com;Username=id-live-migrate;Database=platform;SSL Mode=VerifyFull", params (string Name, string? Value)[] changed)
+    {
+        var settings = new Dictionary<string, string?>
+        {
+            ["PLATFORM_DATABASE"] = connection,
+            ["PLATFORM_DATABASE_IDENTITY"] = Migration,
+            ["PLATFORM_ROLES_ADMIN"] = "id-live-admin",
+            ["PLATFORM_ROLES_ADMIN_IDENTITY"] = Admin,
+            ["PLATFORM_ROLES_MIGRATION_OBJECT_ID"] = MigrationObject,
+            ["PLATFORM_ROLES_APP"] = "id-live-app",
+            ["PLATFORM_ROLES_APP_OBJECT_ID"] = AppObject,
+            ["IDENTITY_ENDPOINT"] = "http://localhost:42356/msi/token",
+            ["IDENTITY_HEADER"] = "header-that-proves-it",
+        };
+        foreach (var (name, value) in changed)
+            settings[name] = value;
+        return name => settings.GetValueOrDefault(name);
+    }
+
+    [Fact]
+    public void Each_part_signs_in_as_its_own_identity_where_it_has_to()
+    {
+        var plan = Roles.Plan.Read(Settings());
+        var (adminInPostgres, adminInDatabase, migration) = plan.Parts(Settings());
+        foreach (var (part, user, database, client) in new[]
+                 {
+                     (adminInPostgres, "id-live-admin", "postgres", Admin),
+                     (adminInDatabase, "id-live-admin", "platform", Admin),
+                     (migration, "id-live-migrate", "platform", Migration),
+                 })
+        {
+            var connection = new NpgsqlConnectionStringBuilder(part("PLATFORM_DATABASE"));
+            Assert.Equal((user, database, "psql-live.postgres.database.azure.com", SslMode.VerifyFull), (connection.Username, connection.Database, connection.Host, connection.SslMode));
+            Assert.Equal(client, part("PLATFORM_DATABASE_IDENTITY"));
+            Assert.Equal("entra", part("PLATFORM_DATABASE_SIGN_IN"));
+            Assert.Equal("header-that-proves-it", part("IDENTITY_HEADER"));
+        }
+    }
+
+    [Theory]
+    [InlineData("PLATFORM_DATABASE_SIGN_IN", "password", "only with identities")]
+    [InlineData("PLATFORM_ROLES_ADMIN", null, "PLATFORM_ROLES_ADMIN has to be")]
+    [InlineData("PLATFORM_ROLES_ADMIN", "id-live-admin\"; drop table inbox; --", "PLATFORM_ROLES_ADMIN has to be")]
+    [InlineData("PLATFORM_ROLES_ADMIN", "id-live-migrate", "three roles")]
+    [InlineData("PLATFORM_ROLES_APP", "id-live-admin", "three roles")]
+    [InlineData("PLATFORM_ROLES_APP", "ID-LIVE-APP", "PLATFORM_ROLES_APP has to be")]
+    [InlineData("PLATFORM_ROLES_APP", "pg_read_all_data", "PLATFORM_ROLES_APP has to be")]
+    [InlineData("PLATFORM_ROLES_APP", "azure_pg_admin", "PLATFORM_ROLES_APP has to be")]
+    [InlineData("PLATFORM_ROLES_APP", "public", "PLATFORM_ROLES_APP has to be")]
+    [InlineData("PLATFORM_ROLES_APP", "", "PLATFORM_ROLES_APP has to be")]
+    [InlineData("PLATFORM_ROLES_ADMIN_IDENTITY", Migration, "three identities")]
+    [InlineData("PLATFORM_ROLES_APP_OBJECT_ID", MigrationObject, "three identities")]
+    [InlineData("PLATFORM_ROLES_ADMIN_IDENTITY", "admin", "GUID")]
+    [InlineData("PLATFORM_ROLES_MIGRATION_OBJECT_ID", null, "GUID")]
+    [InlineData("PLATFORM_DATABASE_IDENTITY", null, "GUID")]
+    [InlineData("PLATFORM_DATABASE", null, "PLATFORM_DATABASE is not set")]
+    [InlineData("PLATFORM_DATABASE", "Host=psql-live.postgres.database.azure.com;Username=id-live-migrate;SSL Mode=VerifyFull", "the Database of PLATFORM_DATABASE")]
+    [InlineData("PLATFORM_DATABASE", "Host=psql-live.postgres.database.azure.com;Username=id-live-migrate;Database=postgres;SSL Mode=VerifyFull", "the platform's own")]
+    [InlineData("PLATFORM_DATABASE", "Host=psql-live.postgres.database.azure.com;Database=platform;SSL Mode=VerifyFull", "the Username of PLATFORM_DATABASE")]
+    public void Settings_in_another_form_stop_it(string name, string? value, string said) =>
+        Assert.Contains(said, Assert.Throws<InvalidOperationException>(() => Roles.Plan.Read(Settings(changed: (name, value)))).Message, StringComparison.Ordinal);
+
+    [Fact]
+    public async Task The_first_sign_in_is_the_administrator_s_in_postgres_with_its_own_token()
+    {
+        using var server = new SignInTests.Beginning(_root);
+        var asked = new List<string>();
+        var platform = new SignInTests.Platform(request =>
+        {
+            var client = Regex.Match(request.RequestUri!.Query, "client_id=([0-9a-f-]+)").Groups[1].Value;
+            asked.Add(client);
+            return SignInTests.Answer(SignInTests.Json(SignInTests.Token(client == Admin ? "adminsecret" : "othersecret")));
+        });
+        var connection = $"Host=127.0.0.1;Port={server.Port};Username=id-live-migrate;Database=platform;SSL Mode=VerifyFull;Root Certificate={_root};Pooling=false";
+        var problem = await Assert.ThrowsAnyAsync<Exception>(() => Roles.RunAsync(Settings(connection), platform, SignInTests.Here, CancellationToken.None));
+        var (user, password) = await server.NextAsync();
+        Assert.Equal(("id-live-admin", SignInTests.Token("adminsecret")), (user, password));
+        Assert.Equal("postgres", Assert.Single(server.Databases));
+        Assert.Equal([Admin], asked);
+        // The stand-in refuses it, and the token is not in what is said about that.
+        Assert.DoesNotContain("adminsecret", problem.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_app_may_do_something_with_each_table_of_the_migrations_and_never_delete()
+    {
+        var tables = new HashSet<string>();
+        var assembly = typeof(Roles).Assembly;
+        foreach (var name in assembly.GetManifestResourceNames().Where(name => FileOfTheMigration().IsMatch(name)))
+        {
+            using var reader = new StreamReader(assembly.GetManifestResourceStream(name)!);
+            foreach (Match table in CreateTable().Matches(reader.ReadToEnd()))
+                tables.Add(table.Groups[1].Value);
+        }
+
+        Assert.NotEmpty(tables);
+        Assert.Equal(tables.Order(), Roles.OfTheApp.Select(right => right.Table).Order());
+        Assert.All(Roles.OfTheApp, right => Assert.DoesNotContain("delete", right.Rights, StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(Roles.OfTheApp, right => right.Table == "schema_files");
+    }
+
+    [GeneratedRegex(@"^\d{3}_\w+\.sql\z")]
+    private static partial Regex FileOfTheMigration();
+
+    [GeneratedRegex(@"create table (\w+)", RegexOptions.IgnoreCase)]
+    private static partial Regex CreateTable();
+}
+
+/// <summary>Both parts on a real PostgreSQL, with a stand-in for Azure's function that makes Entra roles, and passwords instead of tokens.</summary>
+public sealed class RolesDatabaseTests : IAsyncLifetime
+{
+    readonly string _end = Guid.NewGuid().ToString("N")[..10];
+    Roles.Plan _plan = null!;
+    NpgsqlConnectionStringBuilder _admin = null!;
+
+    string Postgres => $"roles_pg_{_end}";
+
+    static string Server => Environment.GetEnvironmentVariable("PLATFORM_TEST_DATABASE") is { Length: > 0 } value
+        ? value
+        : throw new InvalidOperationException("PLATFORM_TEST_DATABASE is not set. Start the tests with .github/scripts/tests.sh.");
+
+    public async ValueTask InitializeAsync()
+    {
+        _admin = new NpgsqlConnectionStringBuilder(Server);
+        // With '-' as Azure's names have, so that they work only in quotes.
+        _plan = new Roles.Plan(Server, $"roles-{_end}", _admin.Username!, Guid.NewGuid().ToString("D"), $"mig-{_end}", Guid.NewGuid().ToString("D"),
+            Guid.NewGuid().ToString("D"), $"app-{_end}", Guid.NewGuid().ToString("D"));
+        await AskAsync(null, $"create database {Postgres}");
+        // What Azure's function does, as far as it matters here: a role that may sign in, with no other attribute.
+        await AskAsync(Postgres, """
+            create function pgaadauth_create_principal_with_oid(name text, id text, kind text, is_admin boolean, is_mfa boolean) returns text
+            language plpgsql as $$ begin execute format('create role %I login', name); execute format('comment on role %I is %L', name, id); return 'made'; end $$
+            """);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        NpgsqlConnection.ClearAllPools();
+        await AskAsync(null, $"drop database if exists \"{_plan.Database}\" with (force)");
+        await AskAsync(null, $"drop database if exists {Postgres} with (force)");
+        await AskAsync(null, $"drop role if exists \"{_plan.Migration}\"");
+        await AskAsync(null, $"drop role if exists \"{_plan.App}\"");
+    }
+
+    static NpgsqlDataSource AsAdmin(string database) => Database.OpenWithPassword(new NpgsqlConnectionStringBuilder(Server) { Database = database }.ConnectionString, "test");
+
+    NpgsqlDataSource AsMigration() =>
+        Database.OpenWithPassword(new NpgsqlConnectionStringBuilder(Server) { Database = _plan.Database, Username = _plan.Migration, Password = "for-this-test" }.ConnectionString, "test");
+
+    async Task BothAsync()
+    {
+        await using (var postgres = AsAdmin(Postgres))
+        await using (var database = AsAdmin(_plan.Database))
+            await Roles.AsAdministratorAsync(_plan, postgres, database, CancellationToken.None);
+        await using var migration = AsMigration();
+        await Roles.AsOwnerAsync(_plan, migration, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Before_and_after_the_migration_the_app_gets_its_rights_and_no_more()
+    {
+        await using (var postgres = AsAdmin(Postgres))
+        await using (var database = AsAdmin(_plan.Database))
+            await Roles.AsAdministratorAsync(_plan, postgres, database, CancellationToken.None);
+        // The test signs in as the migration with a password; on Azure it is a token.
+        await AskAsync(null, $"alter role \"{_plan.Migration}\" password 'for-this-test'");
+        // Hardened as it may be one day: nobody may look into public unless given the right.
+        await AskAsync(_plan.Database, "revoke usage on schema public from public");
+        await using (var migration = AsMigration())
+        {
+            // Before the migration there are no tables, and that is no mistake.
+            await Roles.AsOwnerAsync(_plan, migration, CancellationToken.None);
+            // The migration makes the tables in public, so they are its own.
+            await Migrator.ApplyAsync(migration, CancellationToken.None);
+            await using var stray = migration.CreateCommand($"grant delete on inbox to \"{_plan.App}\"");
+            await stray.ExecuteNonQueryAsync();
+        }
+
+        var attributes = await RolesAsync();
+        await BothAsync();
+        await BothAsync();
+
+        foreach (var (table, rights) in Roles.OfTheApp)
+        {
+            foreach (var right in new[] { "select", "insert", "update", "delete", "truncate" })
+                Assert.True(rights.Contains(right, StringComparison.Ordinal) == await AskAsync<bool>(_plan.Database, $"select has_table_privilege('{_plan.App}', '{table}', '{right}')"), $"{table} {right}");
+            Assert.Equal(_plan.Migration, await AskAsync<string>(_plan.Database, $"select tableowner::text from pg_tables where tablename = '{table}'"));
+        }
+
+        Assert.False(await AskAsync<bool>(_plan.Database, $"select has_table_privilege('{_plan.App}', 'schema_files', 'select')"));
+        Assert.False(await AskAsync<bool>(_plan.Database, $"select has_schema_privilege('{_plan.App}', 'public', 'create')"));
+        Assert.True(await AskAsync<bool>(_plan.Database, $"select has_schema_privilege('{_plan.App}', 'public', 'usage')"));
+        // Each role is known by its own identity's object id.
+        Assert.Equal(_plan.MigrationObject, await AskAsync<string>(_plan.Database, $"select shobj_description(oid, 'pg_authid') from pg_roles where rolname = '{_plan.Migration}'"));
+        Assert.Equal(_plan.AppObject, await AskAsync<string>(_plan.Database, $"select shobj_description(oid, 'pg_authid') from pg_roles where rolname = '{_plan.App}'"));
+        // No role was changed.
+        Assert.Equal(attributes, await RolesAsync());
+    }
+
+    Task<List<string>> RolesAsync() =>
+        ListAsync($"select rolname || rolsuper || rolcreaterole || rolcreatedb || rolcanlogin || rolinherit || rolreplication || rolbypassrls || coalesce(rolconnlimit, 0) from pg_roles where rolname in ('{_plan.Migration}', '{_plan.App}') order by rolname");
+
+    async Task<List<string>> ListAsync(string sql)
+    {
+        await using var source = AsAdmin(_plan.Database);
+        await using var command = source.CreateCommand(sql);
+        await using var reader = await command.ExecuteReaderAsync();
+        var rows = new List<string>();
+        while (await reader.ReadAsync())
+            rows.Add(reader.GetString(0));
+        return rows;
+    }
+
+    static async Task<T> AskAsync<T>(string database, string sql)
+    {
+        await using var source = AsAdmin(database);
+        await using var command = source.CreateCommand(sql);
+        return (T)(await command.ExecuteScalarAsync())!;
+    }
+
+    async Task AskAsync(string? database, string sql)
+    {
+        await using var source = AsAdmin(database ?? _admin.Database ?? "postgres");
+        await using var command = source.CreateCommand(sql);
+        await command.ExecuteNonQueryAsync();
+    }
+}

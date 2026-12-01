@@ -197,6 +197,10 @@ class Container(unittest.TestCase):
                 self.assertNotEqual(box.code(), 0)
                 self.assertIn(said, box.said())
                 self.assertEqual(leaks(box.said(), [PASSWORD]), [])
+        box = self.worker("roles")
+        self.assertNotEqual(box.code(), 0)
+        self.assertIn("roles signs in only with identities", box.said())
+        self.assertEqual(leaks(box.said(), [PASSWORD]), [])
 
     def test_02_wrong_words(self):
         box = self.worker("other")

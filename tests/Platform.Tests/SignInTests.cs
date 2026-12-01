@@ -224,11 +224,11 @@ public sealed class SignInTests : IDisposable
     }
 
     /// <summary>The stand-in server, with a root of the test's own: the only other server a token may go to.</summary>
-    static readonly Database.Server Here = new(host => host == "127.0.0.1", OwnRoot: true);
+    internal static readonly Database.Server Here = new(host => host == "127.0.0.1", OwnRoot: true);
 
-    static string Token(string middle) => $"eyJ0eXAiOiJKV1QifQ.{middle}-x_y.c2lnbmF0dXJl";
+    internal static string Token(string middle) => $"eyJ0eXAiOiJKV1QifQ.{middle}-x_y.c2lnbmF0dXJl";
 
-    static string Json(string token) => $$"""{"access_token":"{{token}}","expires_on":"1764633600","resource":"https://ossrdbms-aad.database.windows.net","token_type":"Bearer"}""";
+    internal static string Json(string token) => $$"""{"access_token":"{{token}}","expires_on":"1764633600","resource":"https://ossrdbms-aad.database.windows.net","token_type":"Bearer"}""";
 
     static IEnumerable<Exception> Chain(Exception? problem)
     {
@@ -236,10 +236,10 @@ public sealed class SignInTests : IDisposable
             yield return problem;
     }
 
-    static HttpResponseMessage Answer(string body, HttpStatusCode status = HttpStatusCode.OK) => new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+    internal static HttpResponseMessage Answer(string body, HttpStatusCode status = HttpStatusCode.OK) => new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
 
     /// <summary>The platform's address for tokens, as a test wants it to answer.</summary>
-    sealed class Platform(Func<HttpRequestMessage, HttpResponseMessage> answer) : HttpMessageHandler
+    internal sealed class Platform(Func<HttpRequestMessage, HttpResponseMessage> answer) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(answer(request));
     }
@@ -248,7 +248,7 @@ public sealed class SignInTests : IDisposable
     /// The beginning of PostgreSQL: TLS with a certificate for 127.0.0.1 (or another name), the start, a request for the password
     /// in plain text, and then an error. It notes who came and with which password.
     /// </summary>
-    sealed class Beginning : IDisposable
+    internal sealed class Beginning : IDisposable
     {
         readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         readonly X509Certificate2 _certificate;
@@ -276,6 +276,9 @@ public sealed class SignInTests : IDisposable
         public int Port => ((IPEndPoint)_listener.LocalEndpoint).Port;
 
         public bool GotPassword => _came.Reader.TryPeek(out _);
+
+        /// <summary>The databases that were asked for, in their order.</summary>
+        public System.Collections.Concurrent.ConcurrentQueue<string> Databases { get; } = new();
 
         public async Task<(string User, string Password)> NextAsync()
         {
@@ -327,6 +330,7 @@ public sealed class SignInTests : IDisposable
             // read as part of the first name, which is never "user", so it does no harm.
             var words = Encoding.UTF8.GetString(start.AsSpan(4)).Split('\0');
             var user = words[Array.IndexOf(words, "user") + 1];
+            Databases.Enqueue(words[Array.IndexOf(words, "database") + 1]);
             // AuthenticationCleartextPassword.
             await tls.WriteAsync(new byte[] { (byte)'R', 0, 0, 0, 8, 0, 0, 0, 3 });
             var password = await ReadMessageAsync(tls, typed: true);
