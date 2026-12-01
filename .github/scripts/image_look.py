@@ -6,6 +6,7 @@
 What it does not check: whether the programs do what they should. That is what the tests are for.
 """
 
+import base64
 import contextlib
 import gzip
 import hashlib
@@ -27,6 +28,13 @@ PROGRAMS = {"api": "Platform.Api", "worker": "Platform.Worker"}
 # Whoever can change one of these can stand in for the database. Amazon's three roots for London are of May 2021 and last until
 # 2061 and 2121. Read on 24 November 2026 from https://truststore.pki.rds.amazonaws.com/eu-west-2/eu-west-2-bundle.pem
 CERTIFICATES = {"app/certificates/aws-rds-eu-west-2.pem": "sha256:17c557502061c4879b844fff983288a2fb07d520f4cf2a5de60f5cda800a4494"}
+# On Azure the programs check the database's server with verify-full against the roots of the system, which come with the base:
+# these two are the ones that Azure Database for PostgreSQL's certificates chain to. Fingerprints of the certificates themselves.
+ROOTS_FILE = "etc/ssl/certs/ca-certificates.crt"
+ROOTS = {
+    "DigiCert Global Root G2": "sha256:cb3ccbb76031e5e0138f8dd39a23f9de47ffc35e43c1144cea27d46a5ab1cb5f",
+    "Microsoft RSA Root Certificate Authority 2017": "sha256:c741f70f4b2a8d88bf2e71c14122ef53ef10eba0cfa5e64cfa20f418853073e0",
+}
 # The Apache License 2.0, letter by letter as on https://www.apache.org/licenses/LICENSE-2.0.txt
 APACHE = "sha256:c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
 HOME = "https://github.com/oplf-svg"
@@ -192,6 +200,20 @@ def check_certificates(files):
         need(fingerprint(data) == CERTIFICATES[path], f"{path} is not the one that is known.")
 
 
+def check_roots(image, base):
+    """The roots that the base brings, read from its own layers: the last copy of the file wins, as in the running box."""
+    bundle = None
+    for number in range(len(base["rootfs"]["diff_ids"])):
+        for member in image.layer(number):
+            if member.name.removeprefix("./") == ROOTS_FILE:
+                need(member.isfile(), f"/{ROOTS_FILE} is not a plain file.")
+                bundle = image.layer(number).extractfile(member).read()
+    need(bundle is not None, f"The base has no /{ROOTS_FILE}, so no server can be checked against its roots.")
+    there = {fingerprint(base64.b64decode(b"".join(block.split()))) for block in re.findall(rb"-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", bundle, re.S)}
+    missing = sorted(name for name, known in ROOTS.items() if known not in there)
+    need(not missing, f"The roots of the base do not hold {missing}, so Azure's database cannot be checked.")
+
+
 def check_licences(files, labels, locks):
     """Our licence, whose it is, and the licence of every package that comes along: most of them ask for that."""
     there = {path.removeprefix("app/licenses/"): data for path, data in files.items() if path.startswith("app/licenses/")}
@@ -288,6 +310,7 @@ def look(path, commit, base, locks):
         check_settings(image, base, commit)
         files = check_files(image, base)
         check_certificates(files)
+        check_roots(image, base)
         check_licences(files, image.config["config"].get("Labels") or {}, locks)
         check_programs(files, locks, commit)
         check_private({"The text of the settings": json.dumps(image.config).encode(), "The name of a file": "\n".join(files).encode()} | files, locks)

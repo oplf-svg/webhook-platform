@@ -1,5 +1,6 @@
 """Shows that image_look.py refuses. Each mistake is made alone, in an image that is right otherwise."""
 
+import base64
 import contextlib
 import copy
 import hashlib
@@ -78,10 +79,16 @@ class Looked(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = pathlib.Path(folder.name) / "image.tar"
-        self.below = [layer(("usr/", None), ("usr/bin/", None), ("usr/bin/dotnet", b"dotnet")), layer(("etc/", None), ("etc/passwd", b"app"), ("var/lib/dpkg/", None), ("var/lib/dpkg/status", b"x"))]
+        self.roots = {name: f"root of {name}".encode() for name in look.ROOTS}
+        bundle = b"".join(b"# " + name.encode() + b"\n-----BEGIN CERTIFICATE-----\n" + base64.encodebytes(data) + b"-----END CERTIFICATE-----\n" for name, data in self.roots.items())
+        self.below = [layer(("usr/", None), ("usr/bin/", None), ("usr/bin/dotnet", b"dotnet")),
+                      layer(("etc/", None), ("etc/passwd", b"app"), ("etc/ssl/", None), ("etc/ssl/certs/", None), ("etc/ssl/certs/ca-certificates.crt", bundle), ("var/lib/dpkg/", None), ("var/lib/dpkg/status", b"x"))]
         self.base = {"os": "linux", "architecture": "amd64", "config": {"Env": list(ENV)}, "rootfs": {"diff_ids": [fingerprint(one) for one in self.below]}}
         self.programs = {"api": program("Platform.Api"), "worker": program("Platform.Worker")}
         self.certificates = {"aws-rds-eu-west-2.pem": CERTIFICATE}
+        roots = look.ROOTS
+        look.ROOTS = {name: fingerprint(data) for name, data in self.roots.items()}
+        self.addCleanup(setattr, look, "ROOTS", roots)
         known = look.CERTIFICATES
         look.CERTIFICATES = {"app/certificates/aws-rds-eu-west-2.pem": fingerprint(CERTIFICATE)}
         self.addCleanup(setattr, look, "CERTIFICATES", known)
@@ -139,6 +146,21 @@ class Looked(unittest.TestCase):
         image, files = self.look()
         self.assertEqual(len(files), 22)
         self.assertRegex(image.id, "^sha256:[0-9a-f]{64}$")
+
+    def test_the_roots_of_azure_s_database_come_with_the_base(self):
+        right = list(self.below)
+        for keep, words in ((lambda name: False, "has no /etc/ssl/certs/ca-certificates.crt"), (lambda name: "Microsoft" not in name, "Microsoft RSA Root Certificate Authority 2017")):
+            with self.subTest(words=words):
+                bundle = b"".join(b"-----BEGIN CERTIFICATE-----\n" + base64.encodebytes(data) + b"-----END CERTIFICATE-----\n" for name, data in self.roots.items() if keep(name))
+                members = [("etc/", None), ("etc/ssl/", None), ("etc/ssl/certs/", None)] + ([("etc/ssl/certs/ca-certificates.crt", bundle)] if bundle else [])
+                self.below = [right[0], layer(*members)]
+                self.base["rootfs"]["diff_ids"] = [fingerprint(one) for one in self.below]
+                self.refused(words)
+        self.below = right
+        self.base["rootfs"]["diff_ids"] = [fingerprint(one) for one in self.below]
+
+    def test_the_known_roots_are_those_of_azure(self):
+        self.assertEqual(set(look.ROOTS), {"DigiCert Global Root G2", "Microsoft RSA Root Certificate Authority 2017"})
 
     def test_compressed_layers_pass_too(self):
         import gzip
