@@ -38,7 +38,7 @@ sealed partial class Receiver(Feeds feeds, Inbox inbox, Refusals refusals, TimeP
         IResult Refuse(int status, string result, string? reason = null)
         {
             refusals.Add(feed, reason ?? result);
-            return Answer(status, result);
+            return Answer(request, status, result);
         }
     }
 
@@ -67,7 +67,7 @@ sealed partial class Receiver(Feeds feeds, Inbox inbox, Refusals refusals, TimeP
         IResult Refuse(int status, string result, string? reason = null)
         {
             refusals.Add(feed, reason ?? result);
-            return Answer(status, result);
+            return Answer(request, status, result);
         }
     }
 
@@ -113,6 +113,15 @@ sealed partial class Receiver(Feeds feeds, Inbox inbox, Refusals refusals, TimeP
     }
 
     static IResult Answer(int status, string result) => Results.Json(new { result }, statusCode: status);
+
+    static IResult Answer(HttpRequest request, int status, string result)
+    {
+        // A body that is too large is left unread, and the server closes the connection after the answer rather than read it to
+        // its end. So the answer says so: otherwise a client sends its next request on that connection and gets no answer at all.
+        if (status == StatusCodes.Status413PayloadTooLarge)
+            request.HttpContext.Response.Headers.Connection = "close";
+        return Answer(status, result);
+    }
 
     [LoggerMessage("{Feed} {Event}: {Stored}")]
     static partial void Took(ILogger log, LogLevel level, string feed, string @event, Stored stored);

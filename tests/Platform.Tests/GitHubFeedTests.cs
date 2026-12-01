@@ -174,6 +174,10 @@ public sealed class GitHubFeedTests(TestDatabase database) : IClassFixture<TestD
     {
         var body = new byte[256 * 1024 + 1];
         await Refused(HttpStatusCode.RequestEntityTooLarge, "too large", Delivery(GitHubEvents.NewId(), body));
+        // The body is left unread and the connection ends, and the answer says so: else the next delivery would go on it and get no answer.
+        using var request = Delivery(GitHubEvents.NewId(), body);
+        using var response = await _client.SendAsync(request);
+        Assert.True(response.Headers.ConnectionClose);
     }
 
     // The worker.

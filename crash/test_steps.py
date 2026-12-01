@@ -565,7 +565,8 @@ def test_github_3_a_flood(make_world):
         for attacker in attackers:
             attacker.result()
     # Every forged request was refused, none of them got as far as the database, and the real ones are all there.
-    # Each kind got its own answer. No answer at all is allowed only for a body that is too large, which may be cut off unread.
+    # Each kind got its own answer. No answer at all is allowed only for a body that is too large, which may be cut off unread; and
+    # because its answer says that the connection ends, the next request goes on a new one and is answered too.
     assert {kind for kind in refused if kind[0] != "live"} == {("forged", 401), ("malformed", 400)} | {("large", status) for status in (413, None) if ("large", status) in refused}, refused
     assert refused["forged", 401] > 1000 and refused["live", 200] > 100, refused
     assert api.alive

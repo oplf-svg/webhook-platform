@@ -109,6 +109,8 @@ def wrong_code():
                ("        if (!Signature.IsRight(", "        if (known.Shop.Length == 0)\n            return Answer(StatusCodes.Status404NotFound, \"unknown\");\n        if (!Signature.IsRight(")),
         change("receive.too_much", "A body may be four times as large", (quick, storm), "src/Platform.Core/Limits.cs", ("256 * 1024", "1024 * 1024")),
         change("receive.only_its_length", "Without a length, a body can have any size", (quick,), api, ("server.Limits.MaxRequestBodySize = Limits.BodyBytes;", "server.Limits.MaxRequestBodySize = null;")),
+        change("receive.keeps_quiet_about_closing", "After a body that is too large the connection ends, and the answer does not say so", (quick, steps), receiver,
+               ('request.HttpContext.Response.Headers.Connection = "close";', "_ = request;"), steps="test_github_3"),
         # What is kept.
         change("refuse.in_silence", "Nobody hears that a feed is refused", (quick, steps), "src/Platform.Api/Refusals.cs",
                ("            Refused(_log, feed, number, reason);", "            _ = (_log, feed, number, reason);"), steps="test_1_forged"),
