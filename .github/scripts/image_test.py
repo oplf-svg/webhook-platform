@@ -66,7 +66,11 @@ class Box:
         self.name = f"{NAME}-{Box.number}"
         self.port = port
         command = ["run", "--detach", "--name", self.name, "--network", NAME, *(HARD if hard else [])]
-        for key, value in (settings or {}).items():
+        # The image signs in to the database with a token of its identity in Azure. Here there is none, so a password. None
+        # leaves a setting out.
+        for key, value in ({"PLATFORM_DATABASE_SIGN_IN": "password"} | (settings or {})).items():
+            if value is None:
+                continue
             command += ["--env", f"{key}={value}"]
         if feeds:
             command += ["--volume", f"{feeds}:/feeds/feeds.json:ro"]
@@ -182,6 +186,21 @@ class Container(unittest.TestCase):
                 self.assertNotEqual(code, 0)
                 self.assertIn(f"{name} is not set", box.said())
                 FACTS[f"code of a crash at the start, {(words or ('api',))[0].rpartition('.')[0].rpartition('/')[2] or 'api'}"] = code
+
+    def test_01_a_password_only_when_it_is_asked_for(self):
+        for settings, said in (({"PLATFORM_DATABASE_SIGN_IN": None}, "PLATFORM_DATABASE has a password"), ({"PLATFORM_DATABASE_SIGN_IN": "entra"}, "PLATFORM_DATABASE has a password"),
+                               ({"PLATFORM_DATABASE_SIGN_IN": ""}, "PLATFORM_DATABASE has a password"),
+                               ({"PLATFORM_DATABASE_SIGN_IN": "password", "IDENTITY_ENDPOINT": "http://localhost:42356/msi/token"}, "but this program has an identity"),
+                               ({"PLATFORM_DATABASE_SIGN_IN": "password", "CONTAINER_APP_NAME": "ca-live"}, "but this program has an identity")):
+            with self.subTest(settings=settings):
+                box = self.worker("migrate", **settings)
+                self.assertNotEqual(box.code(), 0)
+                self.assertIn(said, box.said())
+                self.assertEqual(leaks(box.said(), [PASSWORD]), [])
+        box = self.worker("roles")
+        self.assertNotEqual(box.code(), 0)
+        self.assertIn("roles signs in only with identities", box.said())
+        self.assertEqual(leaks(box.said(), [PASSWORD]), [])
 
     def test_02_wrong_words(self):
         box = self.worker("other")

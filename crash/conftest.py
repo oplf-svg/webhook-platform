@@ -40,10 +40,10 @@ def make_world(postgres, feeds, tmp_path):
     """Makes worlds, and ends them all when the test is over."""
     worlds = []
 
-    def make(build="faults", **settings):
+    def make(build="faults", with_feeds=None, **settings):
         folder = tmp_path / f"world-{len(worlds) + 1}"
         folder.mkdir()
-        worlds.append(World(postgres, folder, feeds, build=BUILD / build, **settings))
+        worlds.append(World(postgres, folder, with_feeds or feeds, build=BUILD / build, **settings))
         return worlds[-1]
 
     yield make

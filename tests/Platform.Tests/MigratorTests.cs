@@ -10,7 +10,7 @@ public sealed class MigratorTests(TestDatabase database) : IClassFixture<TestDat
     {
         var before = await database.ListAsync<string>("select name || hash || applied_at from schema_files order by name");
         Assert.NotEmpty(before);
-        await using var source = Database.Open(database.Connection, "test");
+        await using var source = Database.OpenWithPassword(database.Connection, "test");
         await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Migrator.ApplyAsync(source, CancellationToken.None)));
         Assert.Equal(before, await database.ListAsync<string>("select name || hash || applied_at from schema_files order by name"));
     }
@@ -18,7 +18,7 @@ public sealed class MigratorTests(TestDatabase database) : IClassFixture<TestDat
     [Fact]
     public async Task A_file_that_was_changed_later_is_noticed()
     {
-        await using var source = Database.Open(database.Connection, "test");
+        await using var source = Database.OpenWithPassword(database.Connection, "test");
         await database.RunAsync("update schema_files set hash = 'x' || hash where name = '002_orders.sql'");
         try
         {

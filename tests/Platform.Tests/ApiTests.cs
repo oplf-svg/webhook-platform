@@ -43,7 +43,7 @@ public sealed class ApiTests(TestDatabase database) : IClassFixture<TestDatabase
 
     async Task<Uri> StartAsync(string connection, TimeProvider? clock = null)
     {
-        var app = Platform.Api.Api.Build([$"--PLATFORM_DATABASE={connection}", $"--PLATFORM_FEEDS={_feeds}", "--urls=http://127.0.0.1:0"], clock);
+        var app = Platform.Api.Api.Build([$"--PLATFORM_DATABASE={connection}", "--PLATFORM_DATABASE_SIGN_IN=password", $"--PLATFORM_FEEDS={_feeds}", "--urls=http://127.0.0.1:0"], clock);
         _apps.Add(app);
         await app.StartAsync();
         return new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single());
@@ -249,6 +249,16 @@ public sealed class ApiTests(TestDatabase database) : IClassFixture<TestDatabase
         var chunked = Request("e1", body);
         chunked.Headers.TransferEncodingChunked = true;
         await Refused(HttpStatusCode.RequestEntityTooLarge, "too large", chunked);
+
+        // The body is left unread and the connection ends, and the answer says so: else the next event would go on it and get no answer.
+        using var again = Request("e1", body);
+        using var response = await _client.SendAsync(again);
+        Assert.True(response.Headers.ConnectionClose);
+        var chunkedAgain = Request("e1", body);
+        chunkedAgain.Headers.TransferEncodingChunked = true;
+        using (chunkedAgain)
+        using (var chunkedResponse = await _client.SendAsync(chunkedAgain))
+            Assert.True(chunkedResponse.Headers.ConnectionClose);
     }
 
     [Fact]

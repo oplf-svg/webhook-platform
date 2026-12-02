@@ -20,9 +20,29 @@ class Feed:
     name: str
     shop: str
     secret: bytes = dataclasses.field(default_factory=lambda: secrets.token_bytes(32), repr=False)
+    scheme: str = "standard"
 
     def written(self):
-        return "whsec_" + base64.b64encode(self.secret).decode()
+        # GitHub's secret is text, and its bytes are the key.
+        return self.secret.decode() if self.scheme == "github" else "whsec_" + base64.b64encode(self.secret).decode()
+
+
+def github_feed(name="github-cloud-labs"):
+    return Feed(name, "github", secrets.token_hex(32).encode(), "github")
+
+
+def github_signed(secret, id, body):
+    """As GitHub signs: the body only, and the id of the delivery beside it."""
+    return {"x-github-delivery": id, "x-github-event": "workflow_run", "x-hub-signature-256": "sha256=" + hmac.new(secret, body, hashlib.sha256).hexdigest(), "content-type": "application/json"}
+
+
+def run_body(run, *, attempt=1, status="in_progress", conclusion=None, updated="2026-12-01T02:20:00Z", repository="oplf-svg/cloud-labs"):
+    """A "workflow_run" event as GitHub sends it, shortened."""
+    return json.dumps({
+        "action": status, "repository": {"full_name": repository, "private": False}, "sender": {"login": "oplf-svg"},
+        "workflow_run": {"id": run, "name": "nightly-destroy", "event": "schedule", "status": status, "conclusion": conclusion, "run_attempt": attempt, "head_repository": {"full_name": repository},
+                         "created_at": "2026-12-01T02:17:41Z", "run_started_at": "2026-12-01T02:17:44Z", "updated_at": updated, "head_branch": "main"},
+    }).encode()
 
 
 @dataclasses.dataclass(frozen=True)

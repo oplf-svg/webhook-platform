@@ -12,7 +12,7 @@ public sealed class InboxTests(TestDatabase database) : IClassFixture<TestDataba
     static readonly byte[] Body = Sender.Order("N-1");
     static readonly byte[] Other = Sender.Order("N-2");
 
-    readonly NpgsqlDataSource _source = Database.Open(database.Connection, "test");
+    readonly NpgsqlDataSource _source = Database.OpenWithPassword(database.Connection, "test");
     Inbox _inbox = null!;
 
     public async ValueTask InitializeAsync()

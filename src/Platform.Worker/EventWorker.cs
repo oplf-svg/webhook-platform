@@ -95,8 +95,9 @@ public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Le
     /// <summary>The mark and the effect, in one transaction. Returns false if the claim was lost, and then nothing happened.</summary>
     async Task<bool> HandleAsync(Claim claim)
     {
-        var order = Order.Read(claim.Body);
-        Fault.At($"worker.read.{order.Sku}");
+        var order = Read(claim);
+        if (order is Order placed)
+            Fault.At($"worker.read.{placed.Sku}");
         await using var connection = await source.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
         // The mark comes first. It fails for whoever lost the claim, and it keeps the row until the end of the transaction.
@@ -109,6 +110,13 @@ public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Le
         Fault.At("worker.after_commit");
         return true;
     }
+
+    /// <summary>
+    /// An order, or what GitHub says of a run. Which of the two comes from the name of the feed, which only a feed that GitHub
+    /// signs may have: so a shop cannot make a run, and GitHub cannot make an order, whatever their bodies say.
+    /// </summary>
+    static IEvent Read(Claim claim) =>
+        claim.Feed.StartsWith(Feeds.GitHubPrefix, StringComparison.Ordinal) ? (IEvent?)Run.Read(claim.Body, DateTimeOffset.UtcNow) ?? new Ping() : Order.Read(claim.Body);
 
     async Task GiveBackAsync(Claim claim, string reason, TimeSpan delay, bool forGood, bool counts = true)
     {

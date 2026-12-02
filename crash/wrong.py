@@ -19,7 +19,7 @@ import sys
 import tempfile
 import time
 
-from world import ROOT, Postgres
+from world import ROOT, DynamoLocal, Postgres
 
 HERE = pathlib.Path(__file__).resolve().parent
 # SQL that does not even run would fail for a reason that proves nothing: syntax, or something that does not exist.
@@ -70,6 +70,8 @@ def wrong_code():
     signature, envelope, feeds = "src/Platform.Core/Signature.cs", "src/Platform.Core/Envelope.cs", "src/Platform.Core/Feeds.cs"
     receiver, api, worker = "src/Platform.Api/Receiver.cs", "src/Platform.Api/Api.cs", "src/Platform.Worker/EventWorker.cs"
     settings, database, ledger = "src/Platform.Worker/WorkerSettings.cs", "src/Platform.Data/Database.cs", "src/Platform.Data/Ledger.cs"
+    tokens, roles = "src/Platform.Data/EntraTokens.cs", "src/Platform.Data/Roles.cs"
+    aws, dynamo, aws_settings, store = "src/Platform.Lambda/Receiver.cs", "src/Platform.Lambda/Dynamo.cs", "src/Platform.Lambda/Settings.cs", "src/Platform.Lambda/Store.cs"
 
     def change(name, what, noticed_by, file, *changes, steps=""):
         return Wrong(name, what, noticed_by, file, changes, steps=steps)
@@ -109,6 +111,8 @@ def wrong_code():
                ("        if (!Signature.IsRight(", "        if (known.Shop.Length == 0)\n            return Answer(StatusCodes.Status404NotFound, \"unknown\");\n        if (!Signature.IsRight(")),
         change("receive.too_much", "A body may be four times as large", (quick, storm), "src/Platform.Core/Limits.cs", ("256 * 1024", "1024 * 1024")),
         change("receive.only_its_length", "Without a length, a body can have any size", (quick,), api, ("server.Limits.MaxRequestBodySize = Limits.BodyBytes;", "server.Limits.MaxRequestBodySize = null;")),
+        change("receive.keeps_quiet_about_closing", "After a body that is too large the connection ends, and the answer does not say so", (quick, steps), receiver,
+               ('request.HttpContext.Response.Headers.Connection = "close";', "_ = request;"), steps="test_github_3"),
         # What is kept.
         change("refuse.in_silence", "Nobody hears that a feed is refused", (quick, steps), "src/Platform.Api/Refusals.cs",
                ("            Refused(_log, feed, number, reason);", "            _ = (_log, feed, number, reason);"), steps="test_1_forged"),
@@ -117,12 +121,12 @@ def wrong_code():
         change("receive.stores_first", "Everything is stored, and only then checked", (quick, storm), receiver,
                ("        if (!Signature.IsRight(", "        await inbox.StoreAsync(feed, envelope.Id, known.Shop, body);\n        if (!Signature.IsRight(")),
         change("receive.yes_before_it_is_stored", "It says yes before the database does", (quick, storm), receiver,
-               ("stored = await inbox.StoreAsync(known.Name, envelope.Id, known.Shop, body);", "stored = Stored.New;\n            _ = inbox.StoreAsync(known.Name, envelope.Id, known.Shop, body);\n            await Task.Yield();")),
+               ("stored = await inbox.StoreAsync(known.Name, id, known.Shop, body);", "stored = Stored.New;\n            _ = inbox.StoreAsync(known.Name, id, known.Shop, body);\n            await Task.Yield();")),
         change("receive.yes_without_a_database", "Without the database it still says yes", (quick, storm), receiver,
                ('Answer(StatusCodes.Status503ServiceUnavailable, "not stored")', 'Answer(StatusCodes.Status202Accepted, "stored")')),
-        change("receive.as_text", "The body is read as text", (quick, storm), receiver, ("body = buffer.ToArray();", "body = System.Text.Encoding.UTF8.GetBytes(System.Text.Encoding.UTF8.GetString(buffer.ToArray()));")),
+        change("receive.as_text", "The body is read as text", (quick, storm), receiver, ("return (buffer.ToArray(), 0);", "return (System.Text.Encoding.UTF8.GetBytes(System.Text.Encoding.UTF8.GetString(buffer.ToArray())), 0);")),
         change("receive.logs_the_body", "The body is written into the log", (steps, storm), receiver,
-               ("        Took(log, stored ==", "        var said = envelope.Id + System.Text.Encoding.UTF8.GetString(body);\n        Took(log, stored =="), ("known.Name, envelope.Id, stored);", "known.Name, said, stored);"), steps="nothing_wrong"),
+               ("        Took(log, stored ==", "        var said = id + System.Text.Encoding.UTF8.GetString(body);\n        Took(log, stored =="), ("known.Name, id, stored);", "known.Name, said, stored);"), steps="nothing_wrong"),
         change("database.cancels_a_commit", "A commit that waits for the standby is cancelled, and that is taken for a yes", (steps,), database, ("CancellationTimeout = -1;", "CancellationTimeout = 2000;"), steps="test_16"),
         change("database.waits_for_ever", "A database that hangs is waited for", (steps,), database, ("CommandTimeout = 8;", "CommandTimeout = 0;"), steps="test_11_the_database_hangs_on_an_open_connection"),
         change("database.yes_before_the_disk", "The database says yes before it is on the disk", (steps,), database, ("-c statement_timeout=5s", "-c synchronous_commit=off -c statement_timeout=5s"), steps="test_11"),
@@ -163,6 +167,105 @@ def wrong_code():
         change("order.twice_the_same_name", "Of a name that stands twice, the last one counts", (quick,), "src/Platform.Core/Order.cs", ("AllowDuplicateProperties = false", "AllowDuplicateProperties = true")),
         change("order.another_end", "Something comes out of reading that is neither an order nor unreadable", (quick,), "src/Platform.Core/Order.cs", ("problem is JsonException or InvalidOperationException", "problem is JsonException")),
         change("order.repeats_what_it_got", "A reason repeats what stood in the event", (quick,), "src/Platform.Core/Order.cs", ('throw new UnreadableException("not a type that is known")', 'throw new UnreadableException("not a type that is known: " + Text(root, "type"))')),
+        # Signing in to the database.
+        change("sign_in.password_by_default", "Without the setting, the program signs in with a password", (quick,), database,
+               ('switch (setting("PLATFORM_DATABASE_SIGN_IN"))', 'switch (setting("PLATFORM_DATABASE_SIGN_IN") ?? "password")')),
+        change("sign_in.password_where_there_is_an_identity", "Where Container Apps gives an identity, a password still works", (quick,), database,
+               ('''                if (!string.IsNullOrEmpty(setting("IDENTITY_ENDPOINT")) || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("IDENTITY_ENDPOINT"))
+                    || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CONTAINER_APP_NAME")))
+                    throw new InvalidOperationException("PLATFORM_DATABASE_SIGN_IN is \\"password\\", but this program has an identity: here it signs in with that.");
+''', "")),
+        change("sign_in.password_in_azure", "A server in Azure is signed in to with a password", (quick,), database,
+               ("if (Server.Azure.MayHaveToken(new NpgsqlConnectionStringBuilder(connection).Host ?? \"\"))", "if (connection.Length == 0)")),
+        change("sign_in.any_server", "The token goes to whatever server the connection string names", (quick,), database,
+               ("host.Contains(',', StringComparison.Ordinal) || !server.MayHaveToken(host)", "host.Length == 0")),
+        change("sign_in.own_root", "A root certificate of anybody's may vouch for the server", (quick,), database,
+               ("if (!string.IsNullOrEmpty(settings.RootCertificate) && !server.OwnRoot)", "if (!string.IsNullOrEmpty(settings.RootCertificate) && settings.RootCertificate.Length == 0)")),
+        change("token.follows_redirects", "The identity's header follows wherever the platform's answer points", (quick,), tokens,
+               ("AllowAutoRedirect = false", "AllowAutoRedirect = true")),
+        change("sign_in.less_than_verify_full", "The token may go to a server whose name was not checked", (quick,), database,
+               ("if (settings.SslMode != SslMode.VerifyFull)", "if (settings.SslMode < SslMode.Require)")),
+        change("sign_in.any_address_for_tokens", "The identity's header may go to any address", (quick,), database,
+               ("\n        && (uri.Host == \"localhost\" || IPAddress.TryParse(uri.Host.Trim('[', ']'), out var address) && IPAddress.IsLoopback(address))", "")),
+        change("sign_in.one_token_for_all", "One token serves every connection, also after it ran out", (quick,), database,
+               ("builder.UsePasswordProvider(_ => throw new NotSupportedException(\"This program opens connections only asynchronously.\"), (_, cancel) => tokens.GetAsync(cancel));",
+                "builder.UsePeriodicPasswordProvider((_, cancel) => tokens.GetAsync(cancel), TimeSpan.FromDays(1), TimeSpan.FromSeconds(5));")),
+        change("token.any_text", "Whatever the answer holds is sent as the password", (quick,), tokens, ("return token.Length is > 0 and <= 16 * 1024 && token.Split", "return token.Length > 0 || token.Split")),
+        change("token.repeats_the_answer", "The message repeats the platform's answer, which may hold a token", (quick,), tokens,
+               ('but {(int)response.StatusCode}", null)', 'but {(int)response.StatusCode}: {System.Text.Encoding.UTF8.GetString(body)}", null)')),
+        change("token.no_trouble", "Without a token the program breaks instead of trying again", (quick,), tokens, (": NpgsqlException(message, inner);", ": Exception(message, inner);")),
+        change("token.another_header", "The header that proves the program may has the name that other platforms use", (quick,), tokens, ('TryAddWithoutValidation("X-IDENTITY-HEADER", header)', 'TryAddWithoutValidation("Metadata", header)')),
+        # The program "roles".
+        change("roles.may_delete", "The app may delete what has arrived", (quick,), roles, ('("inbox", "select, insert, update")', '("inbox", "select, insert, update, delete")')),
+        change("roles.keeps_what_was_there", "A right that the app had before stays", (quick,), roles, ('        await Run($"revoke all on all tables in schema public from {app}");\n', "")),
+        change("roles.the_migration_s_own_table", "The app may read the migration's own table", (quick,), roles, ('        ("orders", "select, insert"),\n', '        ("orders", "select, insert"),\n        ("schema_files", "select"),\n')),
+        change("roles.forgets_a_table", "A table of the migrations is not in the list, and the app is refused there", (quick,), roles, ('        ("totals", "select, insert, update"),\n', "")),
+        change("roles.tables_not_the_migration_s", "The migration may not make tables, so the administrator's are the only ones", (quick,), roles, ("grant usage, create on schema public to", "grant usage on schema public to")),
+        change("roles.administrator_in_the_database", "The administrator makes the roles in the platform's database, where Azure's functions are not", (quick,), roles,
+               ('As(setting, Admin, "postgres", AdminClient)', "As(setting, Admin, Database, AdminClient)")),
+        change("roles.grants_as_the_administrator", "The grants are given as the administrator, not as the owner of the tables", (quick,), roles,
+               ("As(setting, Migration, Database, MigrationClient)", "As(setting, Admin, Database, AdminClient)")),
+        change("roles.one_token_for_both", "The administrator signs in with the migration's token", (quick,), roles,
+               ('As(setting, Admin, "postgres", AdminClient), As(setting, Admin, Database, AdminClient)', 'As(setting, Admin, "postgres", MigrationClient), As(setting, Admin, Database, MigrationClient)')),
+        change("roles.unquoted", "Names are written into SQL without quotes, and Azure's names with '-' break it", (quick,), roles, ('? $"\\"{name}\\""', '? name')),
+        change("roles.app_may_not_look_in", "The app's right to look into public is given by the migration, which cannot, and nobody hears that", (quick,), roles,
+               ('; grant usage on schema public to {Quoted(plan.App)}"', '"')),
+        change("roles.with_a_password", "roles signs in with a password where the setting says so", (quick,), roles,
+               ('is { Length: > 0 } way && way != "entra"', 'is { Length: > 0 } way && way == "never"'), ('"PLATFORM_DATABASE_SIGN_IN" => "entra",', '"PLATFORM_DATABASE_SIGN_IN" => setting("PLATFORM_DATABASE_SIGN_IN"),')),
+        change("roles.identities_swapped", "The migration's role is known by the app's identity, and the app's by the migration's", (quick,), roles,
+               ("(plan.Migration, plan.MigrationObject), (plan.App, plan.AppObject)", "(plan.Migration, plan.AppObject), (plan.App, plan.MigrationObject)")),
+        # The receiver on AWS.
+        change("aws.id_from_the_header", "On AWS a delivery is kept under the id that came with it, which nobody signed", (quick,), aws,
+               ("arrival = new Arrival(Convert.ToHexStringLower(SHA256.HashData(request.Body)), now, Run.Read(request.Body, now), null);", "arrival = new Arrival(delivery.Id, now, Run.Read(request.Body, now), null);")),
+        change("aws.any_signature", "On AWS GitHub's signature is not looked at", (quick,), aws, ("if (!delivery.IsSignedBy(", "if (request.Body.Length < 0 && !delivery.IsSignedBy(")),
+        change("aws.any_origin", "On AWS every page may read the newest runs in a browser", (quick,), aws, ("settings.Origins.Contains(origin)", "origin.Length > 0")),
+        change("aws.the_other_cloud", "The receiver on AWS lets a site of another cloud read it", (quick,), aws_settings, ("\n                || !uri.Host.EndsWith(\".cloudfront.net\", StringComparison.Ordinal)", "")),
+        change("aws.no_vary", "On AWS a cache may give one origin's permission to another", (quick,), aws, ('new List<(string, string)> { ("vary", "Origin"), ', "new List<(string, string)> { ")),
+        change("aws.every_time", "On AWS each question reaches the store", (quick,), aws, ("(_current.Result.Text is null ? Failed : Fresh)", "TimeSpan.Zero")),
+        change("aws.says_the_body", "On AWS the log says what the body said", (quick,), aws, ('$"{settings.Feed} {arrival.Fingerprint}: {taken}', '$"{settings.Feed} {System.Text.Encoding.UTF8.GetString(request.Body)}: {taken}')),
+        change("aws.rank_unpadded", "The attempt is written without zeros in front, so attempt 10 counts less than attempt 2", (quick,), store, ("{run.Attempt:D4}", "{run.Attempt}")),
+        change("aws.not_once", "DynamoDB keeps the same body twice", (quick,), dynamo,
+               ('''new() { Put = new Put { TableName = table, Item = Delivery(arrival), ConditionExpression = "attribute_not_exists(pk)" } };''', "new() { Put = new Put { TableName = table, Item = Delivery(arrival) } };")),
+        change("aws.backwards", "On DynamoDB a run moves back", (quick,), dynamo, ('ConditionExpression = "attribute_not_exists(pk) OR attribute_not_exists(#rank) OR #rank < :rank"', 'ConditionExpression = "attribute_not_exists(pk) OR attribute_not_exists(#rank) OR #attempt > :attempt"')),
+        change("aws.not_counted", "On DynamoDB a delivery that says something older is not counted", (quick,), dynamo, ('UpdateExpression = "ADD seen :one",', 'UpdateExpression = "ADD seen :zero",'), ('ExpressionAttributeValues = new() { [":one"] = new() { N = "1" } },', 'ExpressionAttributeValues = new() { [":zero"] = new() { N = "0" } },')),
+        change("aws.forks_shown", "On DynamoDB the runs of a fork's pull request are shown", (quick,), dynamo, ("if (run.FromFork)\n", "if (run.FromFork && run.Id < 0)\n")),
+        change("aws.gives_up_on_a_conflict", "When two copies write one run at once, the one that DynamoDB cancelled is lost", (quick,), dynamo, ("const int Tries = 5;", "const int Tries = 1;")),
+        change("aws.ping_twice", "On DynamoDB a ping or a body set aside is kept twice", (quick,), dynamo,
+               ('await client.PutItemAsync(new PutItemRequest { TableName = table, Item = Delivery(arrival), ConditionExpression = "attribute_not_exists(pk)" }, cancel);', "await client.PutItemAsync(new PutItemRequest { TableName = table, Item = Delivery(arrival) }, cancel);")),
+        change("aws.made_up_names", "On AWS every made-up feed is a line of its own in the log", (quick,), aws,
+               ('var key = $"{(feed == settings.Feed ? feed : "a feed that does not exist")}: {reason ?? result}";', 'var key = $"{feed}: {reason ?? result}";')),
+        change("aws.keeps_a_broken_reading", "On AWS a reading of the newest runs that ran out of time stops the page for good", (quick,), aws, ("(!_current.IsCompletedSuccessfully || ", "("),
+               ("        catch (Exception problem)\n        {\n            // Any reason, also a time", "        catch (Exception problem) when (problem is not OperationCanceledException)\n        {\n            // Any reason, also a time")),
+        change("aws.reasons_swapped", "On DynamoDB the reasons of a cancelled transaction are read the other way round", (quick,), dynamo,
+               ("when (Reason(problem, 0) == Failed)\n        {\n            return Taken.Already;\n        }\n        catch (TransactionCanceledException problem) when (Reason(problem, 1) == Failed)",
+                "when (Reason(problem, 1) == Failed)\n        {\n            return Taken.Already;\n        }\n        catch (TransactionCanceledException problem) when (Reason(problem, 0) == Failed)")),
+        change("aws.handler_renamed", "The handler is renamed, and Lambda no longer finds the one that the stack names", (quick,), "src/Platform.Lambda/Entry.cs", ("public async Task<Stream> HandleAsync(Stream input)", "public async Task<Stream> HandleEventAsync(Stream input)")),
+        change("aws.oldest_first", "On DynamoDB the page gets the oldest runs", (quick,), dynamo, ("ScanIndexForward = false,", "ScanIndexForward = true,")),
+        # GitHub's deliveries and the page "live".
+        change("github.any_signature", "GitHub's signature is not looked at", (quick, steps), "src/Platform.Core/GitHub.cs",
+               ("right |= CryptographicOperations.FixedTimeEquals(Of(secret, body), Signature);", "right |= Signature.Length > 0;"), steps="test_github_1"),
+        change("github.half_the_signature", "Half of GitHub's signature is enough", (quick,), "src/Platform.Core/GitHub.cs",
+               ("CryptographicOperations.FixedTimeEquals(Of(secret, body), Signature)", "CryptographicOperations.FixedTimeEquals(Of(secret, body).AsSpan(0, 16), Signature.AsSpan(0, 16))")),
+        change("github.any_secret", "The secret of a shop opens GitHub's feed", (quick,), feeds,
+               ("public Feed FindGitHub(string name) => Find(name) is { Scheme: Scheme.GitHub } feed ? feed : _nobody;", "public Feed FindGitHub(string name) => Find(name);")),
+        change("github.by_the_headers", "GitHub's way, which has no time to check, is taken by any feed that sends its headers", (quick, steps), receiver,
+               ("if (feed.StartsWith(Feeds.GitHubPrefix, StringComparison.Ordinal))", "if (request.Headers.ContainsKey(\"x-hub-signature-256\"))"), steps="test_github_1"),
+        change("github.any_name", "Any feed may have a name of GitHub's", (quick,), feeds,
+               ("if (feed.Name.StartsWith(GitHubPrefix, StringComparison.Ordinal) != (feed.Scheme == Scheme.GitHub))", "if (!feed.Name.StartsWith(GitHubPrefix, StringComparison.Ordinal) && feed.Scheme == Scheme.GitHub)")),
+        change("github.kind_from_the_body", "What kind an event is comes from its body", (quick,), worker,
+               ("claim.Feed.StartsWith(Feeds.GitHubPrefix, StringComparison.Ordinal) ?", "claim.Body.AsSpan().IndexOf(\"workflow_run\"u8) >= 0 ?")),
+        change("github.id_from_the_header", "A delivery is kept under the id that came with it, which nobody signed", (quick, steps), receiver,
+               ("Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(body))", "delivery.Id"), steps="test_github_1"),
+        change("run.any_future", "A run may say that it changed in the future, and then nothing can come after it", (quick,), "src/Platform.Core/Run.cs", ("\n        && moment <= now.AddHours(1)", "")),
+        change("run.fork_is_ours", "A run of a fork's pull request counts as one of the repository's own", (quick,), "src/Platform.Core/Run.cs", ("headName.GetString() != name", "headName.GetString() is null")),
+        change("run.any_name", "A name of a workflow may hold signs that hide or turn text", (quick,), "src/Platform.Core/Run.cs",
+               ("Rune.GetUnicodeCategory(rune) is not (UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.Surrogate or UnicodeCategory.PrivateUse)", "rune.Value > 0")),
+        change("live.any_origin", "Every page may read the newest runs in a browser", (quick,), "src/Platform.Api/LiveFeed.cs", ("if (origins.Contains(origin))", "if (origins.Count > 0 && origin.Length > 0)")),
+        change("live.no_vary", "A cache may give one origin's permission to another", (quick,), "src/Platform.Api/LiveFeed.cs", ('        response.Headers.Vary = "Origin";\n', "")),
+        change("live.every_time", "Each question reaches the database, also after it failed", (quick,), "src/Platform.Api/LiveFeed.cs",
+               ("clock.GetElapsedTime(_current.Result.At) >= (_current.Result.Text is null ? Failed : Fresh)", "_current.IsCompleted")),
+        change("live.says_why", "When the database is away, the answer says why", (quick,), "src/Platform.Api/LiveFeed.cs",
+               ('            response.Headers.CacheControl = "no-store";\n            return;', '            response.Headers.CacheControl = "no-store";\n            await response.WriteAsync(problem?.Message ?? "");\n            return;')),
         # How it is run.
         change("migrate.takes_any_change", "A file of tables may change after it was applied", (quick,), "src/Platform.Data/Migrator.cs", ("else if (known != hash)", "else if (known.Length == 0)")),
         change("ready.without_its_tables", "It says that it is ready without its tables", (quick,), "src/Platform.Data/Inbox.cs", ("select exists (select from inbox)", "select 1")),
@@ -175,8 +278,8 @@ def wrong_code():
 class Copy:
     """A copy of everything that is or could be committed. The mistakes go there and never into the original."""
 
-    def __init__(self, folder, python):
-        self.folder, self.python, self.last = folder, python, ""
+    def __init__(self, folder, python, dynamo):
+        self.folder, self.python, self.dynamo, self.last = folder, python, dynamo, ""
         names = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=ROOT, check=True, stdout=subprocess.PIPE).stdout.decode().split("\0")
         for name in filter(None, names):
             if (ROOT / name).is_file():
@@ -204,6 +307,8 @@ class Copy:
         more = {"PLATFORM_SQL": str(sql)} if sql else {}
         if group == "quick":
             more["PLATFORM_TEST_DATABASE"] = postgres.dotnet("postgres", "postgres", postgres.password)
+            # The store on AWS is tested against DynamoDB Local, as quick.sh does: without it the unchanged copy fails.
+            more["PLATFORM_TEST_DYNAMODB"] = self.dynamo.address
             code, text = self.run(["dotnet", "build/f/bin/Platform.Tests/release/Platform.Tests.dll", "-noColor"], **more)
             # Not in the log, because one of the tests is about a table that is not there.
             said = "\n".join(line for line in text.split("\n") if not line.startswith("{"))
@@ -251,11 +356,12 @@ def chosen(words):
 def main(words):
     todo = chosen(words)
     rows, missed = [], []
-    postgres = Postgres()
+    postgres, dynamo = Postgres(), DynamoLocal()
     with tempfile.TemporaryDirectory(prefix="wrong-") as folder:
         try:
             postgres.start()
-            copy = Copy(pathlib.Path(folder).resolve(), sys.executable)
+            dynamo.start()
+            copy = Copy(pathlib.Path(folder).resolve(), sys.executable, dynamo)
             everything = [(part, faults) for faults in (True, False) for part in ("api", "worker")]
             copy.build(("tests", True), *everything)
             for group in ("quick", "steps", "storm"):
@@ -293,6 +399,7 @@ def main(words):
                 print(f"{wrong.name}: {'; '.join(noticed for what, noticed in rows if what == wrong.what)} ({time.monotonic() - start:.0f} s)", flush=True)
         finally:
             postgres.remove()
+            dynamo.remove()
 
     text = f"### {len(todo)} mistakes, one at a time\n\n| Mistake | Noticed by |\n|---|---|\n" + "".join(f"| {what} | {noticed} |\n" for what, noticed in rows)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):

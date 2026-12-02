@@ -8,17 +8,25 @@ using Platform.Worker;
 var builder = Host.CreateEmptyApplicationBuilder(null);
 builder.Configuration.AddEnvironmentVariables();
 builder.Logging.AddJsonConsole().AddFilter("Microsoft", LogLevel.Warning);
-var connection = builder.Configuration["PLATFORM_DATABASE"] is { Length: > 0 } value ? value : throw new InvalidOperationException("PLATFORM_DATABASE is not set.");
+// Asked first, so that even wrong words are not taken without it.
+if (builder.Configuration["PLATFORM_DATABASE"] is not { Length: > 0 })
+    throw new InvalidOperationException("PLATFORM_DATABASE is not set.");
+string? Setting(string name) => builder.Configuration[name];
 
 switch (args)
 {
     case ["migrate"]:
-        await using (var source = Database.Open(connection, "migrate"))
+        await using (var source = Database.Open(Setting, "migrate"))
             await Migrator.ApplyAsync(source, CancellationToken.None);
         return 0;
 
+    case ["roles"]:
+        await Roles.RunAsync(Setting, CancellationToken.None);
+        await Console.Out.WriteLineAsync("The roles are made.");
+        return 0;
+
     case []:
-        builder.Services.AddSingleton(Database.Open(connection, "worker"));
+        builder.Services.AddSingleton(Database.Open(Setting, "worker"));
         builder.Services.AddSingleton(WorkerSettings.Read(builder.Configuration));
         builder.Services.AddSingleton<Inbox>();
         builder.Services.AddSingleton<Ledger>();
@@ -32,6 +40,6 @@ switch (args)
         return worker.ExecuteTask is { IsCompletedSuccessfully: true } ? 0 : 1;
 
     default:
-        await Console.Error.WriteLineAsync("There are two ways to start this: with \"migrate\", or with nothing.");
+        await Console.Error.WriteLineAsync("There are three ways to start this: with \"migrate\", with \"roles\", or with nothing.");
         return 2;
 }

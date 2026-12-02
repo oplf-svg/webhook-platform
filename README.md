@@ -4,7 +4,8 @@ Part of the public portfolio of Luis Orozco. The other repositories stand at
 [github.com/oplf-svg](https://github.com/oplf-svg).
 
 Takes orders as signed webhooks and handles each one exactly once. The company behind it is made up: no shop, customer or
-order in here is real.
+order in here is real. It also takes GitHub's news of the runs of its workflows, the same way, for a page that shows them
+as they happen.
 
 ## The claim
 
@@ -14,11 +15,12 @@ Every pull request has to show it again:
 
 | | |
 |---|---|
-| [What it has to survive](docs/contract.md) | 18 things that can happen, and what must be true afterwards |
+| [What it has to survive](docs/contract.md), and [GitHub's deliveries](docs/contract-github.md) | 18 and 11 things that can happen, and what must be true afterwards |
 | [One at a time](crash/test_steps.py) | Each of them alone, most of them at a place that is known. A process is killed right after it stored an event, or stops in the middle of its transaction and goes on much later |
 | [Everything at once](crash/test_storm.py) | Real processes are killed at every step and at any other moment, connections are cut and the database is killed, while events come twice, late, changed and forged. Every run is different |
 | [Counted from outside](crash/count.py) | A program in another language knows what it sent. It reads the tables itself and compares |
-| [Tests that can fail](crash/wrong.py) | More than 100 mistakes that are easy to make, one at a time. The tests have to notice each of them, and the list says which tests saw what |
+| [Tests that can fail](crash/wrong.py) | More than 120 mistakes that are easy to make, one at a time. The tests have to notice each of them, and the list says which tests saw what |
+| [A red that stays red](.github/scripts/test_red.py) | Every program that the scripts start is made to fail once, also with the other numbers that tests end with, and each time the whole has to be red. Only `sleep` and the last clean-up may fail. Nothing may give the tests a setting of its own |
 
 The numbers of each run are on its summary page under [Actions](../../actions/workflows/ci.yml).
 
@@ -57,7 +59,7 @@ in every pull request: on a disk that cannot be written to, without any right of
 
 ## Run the tests
 
-They need the .NET SDK 10.0.4xx, Python 3.12 or newer, and Docker.
+They need the .NET SDK 10.0.4xx, Python 3.12 or newer, Docker, and for the test of the scripts bash, jq and Ruby.
 
 ```bash
 bash .github/scripts/tests.sh

@@ -7,7 +7,7 @@ namespace Platform.Core;
 public sealed class UnreadableException(string reason) : Exception(reason);
 
 /// <summary>What an event says. The shop is not in it: that comes from the feed.</summary>
-public sealed record Order(string Number, string Sku, int Quantity, long Cents, DateTimeOffset PlacedAt)
+public sealed record Order(string Number, string Sku, int Quantity, long Cents, DateTimeOffset PlacedAt) : IEvent
 {
     /// <summary>Reads the body. The reasons never repeat anything that stood in it.</summary>
     public static Order Read(ReadOnlyMemory<byte> body)

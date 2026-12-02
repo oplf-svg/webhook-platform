@@ -32,11 +32,13 @@ comes from the feed whose secret signed it, never from the text.
 | 200 | The same event is already here | Only counted |
 | 409 | The same id came with another body | Kept beside the first one, which stays as it is |
 | 401 | Wrong signature, wrong time or unknown feed. All three look the same | Nothing |
-| 400, 413 | A header is missing or malformed, or the body is too large | Nothing |
+| 400, 413 | A header is missing or malformed, or the body is too large. After 413 the connection ends, and the answer says so (`Connection: close`) | Nothing |
 | 503 | The database did not answer | Unknown, so the feed has to send it again |
 
 A feed has to repeat an event until it gets 202, 200 or 409. Whatever is refused is said in the log, with the feed and the
 reason, but at most once a minute for each: a feed with a wrong secret must not go unnoticed, and nobody may fill the log.
+
+Deliveries of GitHub, and the page that reads the runs they tell about, stand on [a page of their own](contract-github.md).
 
 ## The inbox
 

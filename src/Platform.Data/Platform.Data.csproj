@@ -2,6 +2,7 @@
   <ItemGroup>
     <PackageReference Include="Npgsql" />
     <ProjectReference Include="../Platform.Core/Platform.Core.csproj" />
+    <InternalsVisibleTo Include="Platform.Tests" />
     <EmbeddedResource Include="../../db/*.sql" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

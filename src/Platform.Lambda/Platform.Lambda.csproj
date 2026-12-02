@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The receiver on AWS Lambda: AWS's libraries for DynamoDB and SSM, and nothing of Azure's or of PostgreSQL's. A test reads
+       what it refers to. -->
+  <PropertyGroup>
+    <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- AWS's own libraries for DynamoDB and for the secret in SSM, which sign each request. Lambda's own packages are not needed:
+         the handler takes and gives a Stream, which the managed runtime passes as it is. -->
+    <PackageReference Include="AWSSDK.Core" />
+    <PackageReference Include="AWSSDK.DynamoDBv2" />
+    <PackageReference Include="AWSSDK.SimpleSystemsManagement" />
+    <ProjectReference Include="../Platform.Core/Platform.Core.csproj" />
+    <InternalsVisibleTo Include="Platform.Tests" />
+  </ItemGroup>
+</Project>

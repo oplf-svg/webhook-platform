@@ -253,7 +253,7 @@ class World:
             admin.execute(f"create database {self.database} owner {self.user}")
         self.feeds_file = folder / "feeds.json"
         self.feeds_file.touch(mode=0o600)
-        self.feeds_file.write_text(json.dumps({"feeds": [{"name": feed.name, "shop": feed.shop, "secrets": [feed.written()]} for feed in feeds]}), encoding="utf-8")
+        self.feeds_file.write_text(json.dumps({"feeds": [{"name": feed.name, "shop": feed.shop, "secrets": [feed.written()]} | ({"scheme": "github"} if feed.scheme == "github" else {}) for feed in feeds]}), encoding="utf-8")
         migrate = self._start("migrate", "worker", ["migrate"], [])
         assert migrate.wait() == 0, migrate.log.read_text(encoding="utf-8")
         self.net = net
@@ -269,6 +269,7 @@ class World:
         environment |= self.settings
         environment |= {
             "PLATFORM_DATABASE": self.postgres.dotnet(self.database, self.user, self.password, line and line.port),
+            "PLATFORM_DATABASE_SIGN_IN": "password",
             "PLATFORM_FEEDS": str(self.feeds_file),
             "PLATFORM_FAULT": ",".join(faults),
             "PLATFORM_FAULTS": str(self.faults),
@@ -438,3 +439,20 @@ class Waker(threading.Thread):
     def finish(self):
         self._over.set()
         self.join(10)
+
+
+class DynamoLocal:
+    """DynamoDB Local in a container, for the tests of the store on AWS. It keeps everything in memory and is never killed."""
+
+    def __init__(self):
+        self.name = f"crash-dynamo-{secrets.token_hex(4)}"
+        self.port = free_port()
+        self.address = f"http://127.0.0.1:{self.port}"
+
+    def start(self):
+        # The tests wait for it themselves while it starts.
+        image = (ROOT / ".github" / "dynamodb-image").read_text(encoding="utf-8").strip()
+        docker("run", "--detach", "--name", self.name, "--publish", f"127.0.0.1:{self.port}:8000", image, "-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb")
+
+    def remove(self):
+        docker("rm", "--force", "--volumes", self.name, check=False)

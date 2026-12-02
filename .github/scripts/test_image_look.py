@@ -1,5 +1,6 @@
 """Shows that image_look.py refuses. Each mistake is made alone, in an image that is right otherwise."""
 
+import base64
 import contextlib
 import copy
 import hashlib
@@ -22,7 +23,7 @@ LICENCE = b"Apache License" * 20
 STAMP = f"1.0.0+{COMMIT}".encode()
 # Put together at run time, so that a check of these sources does not take the made-up folders for real ones.
 PERSON = "somebody"
-LOCKS = {part: {("Npgsql", "10.0.3"): HASH} for part in look.PROGRAMS}
+LOCKS = {"api": {("Npgsql", "10.0.3"): HASH}, "worker": {("Npgsql", "10.0.3"): HASH}, "lambda": {("AWSSDK.Core", "4.1.1.3"): HASH}}
 ENV = ["PATH=/usr/bin", "APP_UID=1654", "ASPNETCORE_HTTP_PORTS=8080", "DOTNET_VERSION=10.0.15"]
 
 
@@ -61,16 +62,24 @@ def layer(*members):
     return buffer.getvalue()
 
 
-def program(name, core=("order.placed",), data=("select pg_advisory_xact_lock",), packages=None, frameworks=("Microsoft.NETCore.App", "Microsoft.AspNetCore.App"), version="10.0.0", stamp=STAMP):
+def program(name, core=("order.placed",), data=("select pg_advisory_xact_lock",), packages=None, frameworks=("Microsoft.NETCore.App", "Microsoft.AspNetCore.App"), version="10.0.0", stamp=STAMP, database=True):
     libraries = {f"{name}/1.0.0": {"type": "project", "sha512": ""}}
     libraries |= {f"{package}/{number}": {"type": "package", "sha512": value} for (package, number), value in (packages or {("Npgsql", "10.0.3"): HASH}).items()}
-    return {
+    files = {
         f"{name}.dll": text("PLATFORM_DATABASE") + stamp,
         f"{name}.runtimeconfig.json": json.dumps({"runtimeOptions": {"frameworks": [{"name": one, "version": version} for one in frameworks]}}).encode(),
         f"{name}.deps.json": json.dumps({"libraries": libraries}).encode(),
-        "Platform.Core.dll": text(*core) + stamp, "Platform.Data.dll": text(*data) + stamp, "Npgsql.dll": text(),
+        "Platform.Core.dll": text(*core) + stamp, "Platform.Data.dll": text(*data) + stamp, **{f"{package}.dll": text() for package, _ in (packages or {("Npgsql", "10.0.3"): HASH})},
         f"{name}.pdb": symbols(stamp), "Platform.Core.pdb": symbols(stamp), "Platform.Data.pdb": symbols(stamp),
     }
+    return files if database else {key: value for key, value in files.items() if not key.startswith(("Platform.Data.", "Npgsql."))}
+
+
+def fresh(part, **how):
+    """A program as it has to be: the receiver for AWS on Lambda's .NET, with AWS's package and nothing of the database."""
+    if part == "lambda":
+        how = {"frameworks": ("Microsoft.NETCore.App",), "packages": LOCKS["lambda"], "database": False} | how
+    return program(look.PROGRAMS[part], **how)
 
 
 class Looked(unittest.TestCase):
@@ -78,14 +87,20 @@ class Looked(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path = pathlib.Path(folder.name) / "image.tar"
-        self.below = [layer(("usr/", None), ("usr/bin/", None), ("usr/bin/dotnet", b"dotnet")), layer(("etc/", None), ("etc/passwd", b"app"), ("var/lib/dpkg/", None), ("var/lib/dpkg/status", b"x"))]
+        self.roots = {name: f"root of {name}".encode() for name in look.ROOTS}
+        bundle = b"".join(b"# " + name.encode() + b"\n-----BEGIN CERTIFICATE-----\n" + base64.encodebytes(data) + b"-----END CERTIFICATE-----\n" for name, data in self.roots.items())
+        self.below = [layer(("usr/", None), ("usr/bin/", None), ("usr/bin/dotnet", b"dotnet")),
+                      layer(("etc/", None), ("etc/passwd", b"app"), ("etc/ssl/", None), ("etc/ssl/certs/", None), ("etc/ssl/certs/ca-certificates.crt", bundle), ("var/lib/dpkg/", None), ("var/lib/dpkg/status", b"x"))]
         self.base = {"os": "linux", "architecture": "amd64", "config": {"Env": list(ENV)}, "rootfs": {"diff_ids": [fingerprint(one) for one in self.below]}}
-        self.programs = {"api": program("Platform.Api"), "worker": program("Platform.Worker")}
+        self.programs = {part: fresh(part) for part in look.PROGRAMS}
         self.certificates = {"aws-rds-eu-west-2.pem": CERTIFICATE}
+        roots = look.ROOTS
+        look.ROOTS = {name: fingerprint(data) for name, data in self.roots.items()}
+        self.addCleanup(setattr, look, "ROOTS", roots)
         known = look.CERTIFICATES
         look.CERTIFICATES = {"app/certificates/aws-rds-eu-west-2.pem": fingerprint(CERTIFICATE)}
         self.addCleanup(setattr, look, "CERTIFICATES", known)
-        self.licences = {"LICENSE": LICENCE, "NOTICE": b"webhook-platform\nCopyright 2026 A Name\n", "npgsql.txt": b"Npgsql" * 50}
+        self.licences = {"LICENSE": LICENCE, "NOTICE": b"webhook-platform\nCopyright 2026 A Name\n", "npgsql.txt": b"Npgsql" * 50, "awssdk.core.txt": b"AWS SDK " * 50}
         apache = look.APACHE
         look.APACHE = fingerprint(LICENCE)
         self.addCleanup(setattr, look, "APACHE", apache)
@@ -137,8 +152,32 @@ class Looked(unittest.TestCase):
 
     def test_a_right_image_passes(self):
         image, files = self.look()
-        self.assertEqual(len(files), 22)
+        # 9 files of each program of PostgreSQL's, 7 of the receiver for AWS, the certificate, LICENSE, NOTICE and two licences.
+        self.assertEqual(len(files), 30)
         self.assertRegex(image.id, "^sha256:[0-9a-f]{64}$")
+
+    def test_the_roots_of_azure_s_database_come_with_the_base(self):
+        right = list(self.below)
+        for keep, words in ((lambda name: False, "has no /etc/ssl/certs/ca-certificates.crt"), (lambda name: "Microsoft" not in name, "Microsoft RSA Root Certificate Authority 2017")):
+            with self.subTest(words=words):
+                bundle = b"".join(b"-----BEGIN CERTIFICATE-----\n" + base64.encodebytes(data) + b"-----END CERTIFICATE-----\n" for name, data in self.roots.items() if keep(name))
+                members = [("etc/", None), ("etc/ssl/", None), ("etc/ssl/certs/", None)] + ([("etc/ssl/certs/ca-certificates.crt", bundle)] if bundle else [])
+                self.below = [right[0], layer(*members)]
+                self.base["rootfs"]["diff_ids"] = [fingerprint(one) for one in self.below]
+                self.refused(words)
+        self.below = right
+        self.base["rootfs"]["diff_ids"] = [fingerprint(one) for one in self.below]
+
+    def test_the_receiver_for_aws_runs_on_lambda_s_net_and_holds_nothing_of_the_database(self):
+        for frameworks in (("Microsoft.NETCore.App", "Microsoft.AspNetCore.App"), ("Microsoft.AspNetCore.App",)):
+            with self.subTest(frameworks=frameworks):
+                self.programs["lambda"] = fresh("lambda", frameworks=frameworks)
+                self.refused("lambda wants another runtime")
+        self.programs["lambda"] = fresh("lambda", database=True)
+        self.refused("lambda holds what it must not need")
+
+    def test_the_known_roots_are_those_of_azure(self):
+        self.assertEqual(set(look.ROOTS), {"DigiCert Global Root G2", "Microsoft RSA Root Certificate Authority 2017"})
 
     def test_compressed_layers_pass_too(self):
         import gzip
@@ -329,12 +368,17 @@ class Looked(unittest.TestCase):
             (dict(packages={("Npgsql", "10.0.2"): HASH}), "not the locked ones"), (dict(packages={("Npgsql", "10.0.3"): "sha512-other"}), "not the locked ones"),
             (dict(frameworks=("Microsoft.NETCore.App",)), "another runtime"), (dict(version="11.0.0"), "another runtime"),
         ]
-        for part, name in look.PROGRAMS.items():
+        for part in look.PROGRAMS:
             for how, words in mistakes:
+                # The receiver for AWS has no part of the database, runs on .NET alone, and its package is another.
+                if part == "lambda" and ("data" in how or how.get("frameworks") == ("Microsoft.NETCore.App",)):
+                    continue
+                if part == "lambda" and "packages" in how:
+                    how = {"packages": {("AWSSDK.Core", "4.1.1.3") if key == ("Npgsql", "10.0.3") else key: value for key, value in how["packages"].items()}}
                 with self.subTest(part=part, how=how):
-                    self.programs[part] = program(name, **how)
+                    self.programs[part] = fresh(part, **how)
                     self.refused(words)
-                    self.programs[part] = program(name)
+                    self.programs[part] = fresh(part)
 
     def test_a_program_that_is_not_complete(self):
         for part, name in look.PROGRAMS.items():
@@ -342,17 +386,17 @@ class Looked(unittest.TestCase):
                 with self.subTest(part=part, end=end):
                     del self.programs[part][name + end]
                     self.refused("is not complete")
-                    self.programs[part] = program(name)
+                    self.programs[part] = fresh(part)
 
     def test_a_program_of_another_commit(self):
         other = b"1.0.0+" + b"b" * 40
         for part, name in look.PROGRAMS.items():
-            for dll in (f"{name}.dll", "Platform.Core.dll", "Platform.Data.dll"):
+            for dll in (f"{name}.dll", "Platform.Core.dll", *(["Platform.Data.dll"] if part != "lambda" else [])):
                 for stamp in (other, b"", STAMP[:-1], COMMIT.encode()):
                     with self.subTest(part=part, dll=dll, stamp=stamp):
                         self.programs[part][dll] = self.programs[part][dll].replace(STAMP, stamp)
                         self.refused(f"{dll} of {part} was not made from this commit")
-                        self.programs[part] = program(name)
+                        self.programs[part] = fresh(part)
 
     def test_what_is_packed_and_cannot_be_read(self):
         source = b"[assembly: Version(" + STAMP + b")]"
@@ -363,12 +407,12 @@ class Looked(unittest.TestCase):
             "a length too much": b"BSJB" + (size + 1).to_bytes(4, "little") + pack, "a length too little": b"BSJB" + (size - 1).to_bytes(4, "little") + pack,
         }
         for part, name in look.PROGRAMS.items():
-            for pdb in (f"{name}.pdb", "Platform.Core.pdb", "Platform.Data.pdb"):
+            for pdb in (f"{name}.pdb", "Platform.Core.pdb", *(["Platform.Data.pdb"] if part != "lambda" else [])):
                 for what, data in wrong.items():
                     with self.subTest(part=part, pdb=pdb, what=what):
                         self.programs[part][pdb] = data
                         self.refused(f"What is packed into app/{part}/{pdb} was not really looked into")
-                        self.programs[part] = program(name)
+                        self.programs[part] = fresh(part)
 
     # What must not be public
 
@@ -418,8 +462,9 @@ class Looked(unittest.TestCase):
     def test_private_in_a_package_of_somebody_else(self):
         # Not refused: it is public already.
         for part in look.PROGRAMS:
-            self.programs[part]["Npgsql.dll"] += b"somebody@example.com /home/somebody/x 0f8fad5b-d9cb-469f-a165-70867728950e"
+            self.programs[part]["AWSSDK.Core.dll" if part == "lambda" else "Npgsql.dll"] += b"somebody@example.com /home/somebody/x 0f8fad5b-d9cb-469f-a165-70867728950e"
         self.licences["npgsql.txt"] += b" somebody@example.com"
+        self.licences["awssdk.core.txt"] += b" somebody@example.com"
         self.look()
         # But only what a locked package is called, and only in its place.
         for part, name in (("api", "Other.dll"), ("worker", "npgsql.dll"), ("api", "Npgsql.pdb"), ("worker", "Npgsql.Other.dll"), ("worker", "more/Npgsql.dll")):
@@ -472,7 +517,8 @@ class Looked(unittest.TestCase):
         image, files = self.look()
         done, out, log = self.main()
         self.assertEqual((done, out), (0, f"tar={hashlib.sha256(self.path.read_bytes()).hexdigest()}\nconfig={image.id}\n"))
-        self.assertEqual(len(log), len(files) + 1)
+        self.assertEqual(len(log), len(files) + 2)
+        self.assertIn("The base holds the roots of Azure's database: DigiCert Global Root G2, Microsoft RSA Root Certificate Authority 2017.", log)
         self.assertIn(f"{fingerprint(LICENCE)}       280 app/licenses/LICENSE", log)
 
     def test_nothing_for_the_next_job_if_it_is_refused(self):
@@ -550,16 +596,16 @@ class Base(unittest.TestCase):
 
 class Contents(unittest.TestCase):
     def setUp(self):
-        self.names = [f"pkg:deb/ubuntu/{one.replace('+', '%2B')}@1?arch=amd64" for one in look.BASE_PACKAGES] + ["pkg:deb/ubuntu/openssl@3?arch=amd64", "pkg:nuget/Npgsql@10.0.3", "pkg:nuget/Microsoft.NETCore.App.Runtime.linux-x64@10.0.15"]
+        self.names = [f"pkg:deb/ubuntu/{one.replace('+', '%2B')}@1?arch=amd64" for one in look.BASE_PACKAGES] + ["pkg:deb/ubuntu/openssl@3?arch=amd64", "pkg:nuget/AWSSDK.Core@4.1.1.3", "pkg:nuget/Npgsql@10.0.3", "pkg:nuget/Microsoft.NETCore.App.Runtime.linux-x64@10.0.15"]
 
     def check(self):
         return look.check_contents({"spdxVersion": "SPDX-2.3", "packages": [{"externalRefs": [{"referenceType": "purl", "referenceLocator": one}]} for one in self.names] + [{"name": "without"}]}, LOCKS)
 
     def test_right(self):
-        self.assertEqual(self.check(), (len(look.BASE_PACKAGES) + 1, 2))
+        self.assertEqual(self.check(), (len(look.BASE_PACKAGES) + 1, 3))
 
     def test_what_is_missing(self):
-        for number in [*range(len(look.BASE_PACKAGES)), len(look.BASE_PACKAGES) + 1]:
+        for number in [*range(len(look.BASE_PACKAGES)), len(look.BASE_PACKAGES) + 1, len(look.BASE_PACKAGES) + 2]:
             with self.subTest(self.names[number]):
                 taken = self.names.pop(number)
                 with self.assertRaisesRegex(look.Refused, "does not name"):
@@ -603,7 +649,7 @@ class Locked(unittest.TestCase):
 
     def test_right(self):
         found = self.read({"net10.0": {"platform.core": {"type": "Project"}, "Npgsql": {"type": "CentralTransitive", "resolved": "10.0.3", "contentHash": HASH[7:]}}})
-        self.assertEqual(found, LOCKS)
+        self.assertEqual(found, {part: {("Npgsql", "10.0.3"): HASH} for part in look.PROGRAMS})
 
     def test_another_framework(self):
         with self.assertRaisesRegex(look.Refused, "another form"):
