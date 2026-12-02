@@ -470,19 +470,20 @@ def test_the_safety_net_alone(make_world, sent, make_sender, feeds, tmp_path, mo
 
 def test_the_build_for_production_has_no_faults(make_world, sent, make_sender, feeds):
     """The same settings that kill a test build do nothing to the one that is meant to be used."""
-    for kind, point in (("api", "api.after_store"), ("worker", "worker.after_claim")):
-        dll = f"{kind}/Platform.{kind.capitalize()}.dll"
+    # The worker's loop is in Platform.Data, which the worker and the API (for PLATFORM_WORKER=inside) both bring.
+    for dll, point in (("api/Platform.Api.dll", "api.after_store"), ("worker/Platform.Data.dll", "worker.after_claim"), ("api/Platform.Data.dll", "worker.after_claim")):
         assert point.encode("utf-16-le") in (BUILD / "faults" / dll).read_bytes()
         assert point.encode("utf-16-le") not in (BUILD / "release" / dll).read_bytes()
     world = make_world("release")
     api = world.api("api", ["api.after_verify:kill:1", "api.after_store:kill:1"])
     worker = world.worker("worker", [f"worker.after_{step}:kill:1" for step in ("claim", "mark", "effect", "commit")] + [POISON])
+    both = world.api("both", [f"worker.after_{step}:kill:1" for step in ("claim", "mark", "effect", "commit")] + [POISON, "api.after_store:kill:1"], inside=True)
     sender = make_sender(world)
     for event in some(feeds, 5) + [order(feeds[0], "N-poison", sku="POISON")]:
         assert sender.deliver(event) == 202
     check(world, sent)
     assert world.reached() == []
-    assert api.alive and worker.alive
+    assert api.alive and worker.alive and both.alive
 
 
 # GitHub's deliveries, for the page "live". GitHub signs only the body, so these are the attacks that are left: a delivery that
