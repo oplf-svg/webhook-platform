@@ -19,7 +19,7 @@ import sys
 import tempfile
 import time
 
-from world import ROOT, Postgres
+from world import ROOT, DynamoLocal, Postgres
 
 HERE = pathlib.Path(__file__).resolve().parent
 # SQL that does not even run would fail for a reason that proves nothing: syntax, or something that does not exist.
@@ -278,8 +278,8 @@ def wrong_code():
 class Copy:
     """A copy of everything that is or could be committed. The mistakes go there and never into the original."""
 
-    def __init__(self, folder, python):
-        self.folder, self.python, self.last = folder, python, ""
+    def __init__(self, folder, python, dynamo):
+        self.folder, self.python, self.dynamo, self.last = folder, python, dynamo, ""
         names = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=ROOT, check=True, stdout=subprocess.PIPE).stdout.decode().split("\0")
         for name in filter(None, names):
             if (ROOT / name).is_file():
@@ -307,6 +307,8 @@ class Copy:
         more = {"PLATFORM_SQL": str(sql)} if sql else {}
         if group == "quick":
             more["PLATFORM_TEST_DATABASE"] = postgres.dotnet("postgres", "postgres", postgres.password)
+            # The store on AWS is tested against DynamoDB Local, as quick.sh does: without it the unchanged copy fails.
+            more["PLATFORM_TEST_DYNAMODB"] = self.dynamo.address
             code, text = self.run(["dotnet", "build/f/bin/Platform.Tests/release/Platform.Tests.dll", "-noColor"], **more)
             # Not in the log, because one of the tests is about a table that is not there.
             said = "\n".join(line for line in text.split("\n") if not line.startswith("{"))
@@ -354,11 +356,12 @@ def chosen(words):
 def main(words):
     todo = chosen(words)
     rows, missed = [], []
-    postgres = Postgres()
+    postgres, dynamo = Postgres(), DynamoLocal()
     with tempfile.TemporaryDirectory(prefix="wrong-") as folder:
         try:
             postgres.start()
-            copy = Copy(pathlib.Path(folder).resolve(), sys.executable)
+            dynamo.start()
+            copy = Copy(pathlib.Path(folder).resolve(), sys.executable, dynamo)
             everything = [(part, faults) for faults in (True, False) for part in ("api", "worker")]
             copy.build(("tests", True), *everything)
             for group in ("quick", "steps", "storm"):
@@ -396,6 +399,7 @@ def main(words):
                 print(f"{wrong.name}: {'; '.join(noticed for what, noticed in rows if what == wrong.what)} ({time.monotonic() - start:.0f} s)", flush=True)
         finally:
             postgres.remove()
+            dynamo.remove()
 
     text = f"### {len(todo)} mistakes, one at a time\n\n| Mistake | Noticed by |\n|---|---|\n" + "".join(f"| {what} | {noticed} |\n" for what, noticed in rows)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):

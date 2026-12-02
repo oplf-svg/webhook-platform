@@ -439,3 +439,20 @@ class Waker(threading.Thread):
     def finish(self):
         self._over.set()
         self.join(10)
+
+
+class DynamoLocal:
+    """DynamoDB Local in a container, for the tests of the store on AWS. It keeps everything in memory and is never killed."""
+
+    def __init__(self):
+        self.name = f"crash-dynamo-{secrets.token_hex(4)}"
+        self.port = free_port()
+        self.address = f"http://127.0.0.1:{self.port}"
+
+    def start(self):
+        # The tests wait for it themselves while it starts.
+        image = (ROOT / ".github" / "dynamodb-image").read_text(encoding="utf-8").strip()
+        docker("run", "--detach", "--name", self.name, "--publish", f"127.0.0.1:{self.port}:8000", image, "-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb")
+
+    def remove(self):
+        docker("rm", "--force", "--volumes", self.name, check=False)
