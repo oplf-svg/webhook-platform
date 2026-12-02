@@ -73,3 +73,34 @@ nothing else; a failed reading is kept for three seconds too, so that a flood of
 - That the name of a workflow is harmless text. It is short and has no control characters, and a page must still set it as text.
 - That `seen` counts GitHub's attempts. It counts the different deliveries: GitHub's "Redeliver" of the same body counts in the
   inbox's `deliveries`, not in `seen`.
+
+## The same contract on AWS
+
+The receiver on AWS (`src/Platform.Lambda`) holds to this page too, so that the two can be compared row by row. It is a function
+on AWS Lambda's own .NET 10 behind a function URL, with one DynamoDB table and the secret in SSM Parameter Store, made by the
+stack in `cloud-labs`. Its files come in the same signed image, under `/app/lambda/`. **Nothing goes from one cloud to the
+other**: it reaches only DynamoDB and SSM of its own account and region, it uses only AWS's libraries for them, its secret is one
+of its own, and `/live.json` may be read in a browser only on the CloudFront site (`PLATFORM_LIVE_ORIGINS` refuses any other
+host). Tests say so: the receiver's code names nothing of Azure, of PostgreSQL or of an identity of Azure's, and refers to no
+library but ours, .NET's and AWS's three (which bring two more: AWS's for numbers, and .NET's System.IO.Hashing).
+
+There is no worker on AWS. A delivery is checked, kept and applied in the same request: under `d#` and the SHA-256 of its body,
+put only if it is not there, in one transaction with its run under `r#`, which is changed only if what came is newer (the same
+order as above, as one string). A delivery that says something older is still counted, in a second transaction. GitHub sends
+the news of one run within moments, so two copies often write the same run at once; the one that DynamoDB cancels for the other
+is tried again, up to five times. Deliveries are kept for good, as on Azure. The page reads
+an index that only the repository's own runs are in.
+
+| | On AWS |
+|---|---|
+| 1 | The same. A feed of another name than GitHub's has no address here: 404, with a body, as other addresses and 405 have here |
+| 2, 3 | The same, but GitHub's "Redeliver" of the same body is not counted anywhere: there is no inbox with `deliveries` |
+| 4 | The same |
+| 5 | Nothing to kill between a mark and an effect: both are one transaction. If the function stops between the first transaction and the second, the delivery got no answer, and nothing of it is kept |
+| 6 | The same. A body is at most 256 KiB, as on Azure |
+| 7 | The store is asked at most once in five seconds **by each copy of the function**; how many copies there may be (five) is set by the stack |
+| 8 | GitHub's feed only: a body that is no run is kept, with its reason, and makes nothing |
+| 9, 10 | The same |
+| 11 | The same, also while the function cannot read its settings or secret: then GitHub gets 503 "not stored" |
+
+The store's rules are tested twice, with the same tests: against a store in memory, and against DynamoDB Local.

@@ -9,6 +9,11 @@ fingerprint, never by a name that somebody could move.
 
 ## What can be started
 
+`/app/lambda/` holds the receiver for AWS Lambda (see [the contract for GitHub](contract-github.md)). It is never started in this
+image: the deploy on AWS takes the folder out of the signed image, zips it, and gives it to Lambda's own .NET 10 with the handler
+`Platform.Lambda::Platform.Lambda.Entry::HandleAsync`. Its settings are `PLATFORM_LIVE_TABLE`, `PLATFORM_GITHUB_FEED`,
+`PLATFORM_GITHUB_SECRET_PARAMETER`, `PLATFORM_LIVE_REPOSITORY` and `PLATFORM_LIVE_ORIGINS`, and Lambda's own `AWS_REGION`.
+
 The entry point is always `/usr/bin/dotnet`. What comes after it says which program runs.
 
 | | API | Worker | Migration | Roles (Azure only) |

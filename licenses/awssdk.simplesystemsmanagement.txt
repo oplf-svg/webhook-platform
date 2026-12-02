@@ -1,0 +1,5 @@
+AWSSDK.SimpleSystemsManagement 4.1.2.1, part of the AWS SDK for .NET by Amazon Web Services, https://github.com/aws/aws-sdk-net
+
+Licensed under the Apache License, Version 2.0 (the package says "Apache-2.0"). Its full text is LICENSE, beside this file.
+The SDK's Notice.txt names the software of others that it may bring along. Of that, this image carries only
+System.IO.Hashing, whose licence is system.io.hashing.txt.

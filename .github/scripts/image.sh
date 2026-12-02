@@ -20,8 +20,8 @@ owner="$(sed -n 's/^Copyright 20[0-9][0-9] //p' NOTICE)"
 [ -n "$owner" ] || { echo "NOTICE does not say whose it is."; exit 1; }
 rm -rf build/image
 mkdir -p build/image
-for part in api worker; do
-  name="Platform.$([ "$part" = api ] && echo Api || echo Worker)"
+for part in api worker lambda; do
+  case "$part" in api) name=Platform.Api ;; worker) name=Platform.Worker ;; *) name=Platform.Lambda ;; esac
   [ -f "build/$from/$part/$name.dll" ] || { echo "build/$from/$part is not there. Run tests.sh first."; exit 1; }
   cp -R "build/$from/$part" "build/image/$part"
   # The starter is a program for one kind of processor. The image starts the files with dotnet instead.

@@ -24,7 +24,10 @@ TAG = "webhook-platform:new"
 SOURCE = "https://github.com/oplf-svg/webhook-platform"
 FROM = re.compile(r"FROM (mcr\.microsoft\.com)/(dotnet/aspnet):(10\.0\.\d+)-noble-chiseled@(sha256:[0-9a-f]{64})")
 OURS = {"ASPNETCORE_HTTP_PORTS": "8080", "DOTNET_hostBuilder__reloadConfigOnChange": "false", "DOTNET_EnableDiagnostics": "0", "DOTNET_gcServer": "0"}
-PROGRAMS = {"api": "Platform.Api", "worker": "Platform.Worker"}
+PROGRAMS = {"api": "Platform.Api", "worker": "Platform.Worker", "lambda": "Platform.Lambda"}
+# What each wants to run on. The receiver for AWS runs on Lambda's own .NET, which has no ASP.NET, and needs nothing of the database.
+FRAMEWORKS = {"api": {"Microsoft.AspNetCore.App"}, "worker": {"Microsoft.AspNetCore.App"}, "lambda": {"Microsoft.NETCore.App"}}
+WITHOUT = {"lambda": {"Platform.Data.dll", "Npgsql.dll"}}
 # Whoever can change one of these can stand in for the database. Amazon's three roots for London are of May 2021 and last until
 # 2061 and 2121. Read on 24 November 2026 from https://truststore.pki.rds.amazonaws.com/eu-west-2/eu-west-2-bundle.pem
 CERTIFICATES = {"app/certificates/aws-rds-eu-west-2.pem": "sha256:17c557502061c4879b844fff983288a2fb07d520f4cf2a5de60f5cda800a4494"}
@@ -168,7 +171,7 @@ def check_settings(image, base, commit):
 def check_files(image, base):
     below = base["rootfs"]["diff_ids"]
     need(image.config["rootfs"]["diff_ids"][: len(below)] == below, "The image does not stand on the base that the Dockerfile names.")
-    need(1 <= len(image.layers) - len(below) <= 5, "The image has another number of layers than the Dockerfile makes.")
+    need(1 <= len(image.layers) - len(below) <= 6, "The image has another number of layers than the Dockerfile makes.")
     files, names = {}, set()
     for number in range(len(image.layers)):
         layer = image.layer(number)
@@ -270,12 +273,15 @@ def check_programs(files, locks, commit):
         need({f"app/{part}/{name}.dll", f"app/{part}/{name}.runtimeconfig.json", f"app/{part}/{name}.deps.json"} <= set(files), f"{part} is not complete.")
         frameworks = json.loads(files[f"app/{part}/{name}.runtimeconfig.json"])["runtimeOptions"]
         frameworks = frameworks.get("frameworks") or [frameworks["framework"]]
-        need({"Microsoft.AspNetCore.App"} <= {one["name"] for one in frameworks} and all(one["version"].startswith("10.0.") for one in frameworks), f"{part} wants another runtime than the base has.")
+        names = {one["name"] for one in frameworks}
+        need(FRAMEWORKS[part] <= names and (part != "lambda" or names == FRAMEWORKS[part]) and all(one["version"].startswith("10.0.") for one in frameworks), f"{part} wants another runtime than the base has.")
+        need(not any(f"app/{part}/{dll}" in files for dll in WITHOUT.get(part, ())), f"{part} holds what it must not need.")
         inside = {tuple(key.split("/")): value["sha512"] for key, value in json.loads(files[f"app/{part}/{name}.deps.json"])["libraries"].items() if value["type"] != "project"}
         need(inside == locks[part], f"The packages of {part} are not the locked ones: {sorted(inside)}.")
-        for dll in (f"{name}.dll", *MARKS):
+        marks = {dll: mark for dll, mark in MARKS.items() if dll not in WITHOUT.get(part, ())}
+        for dll in (f"{name}.dll", *marks):
             need(f"+{commit}".encode() in files.get(f"app/{part}/{dll}", b""), f"{dll} of {part} was not made from this commit.")
-        for dll, (mark, always) in MARKS.items():
+        for dll, (mark, always) in marks.items():
             data = files.get(f"app/{part}/{dll}", b"")
             need(always.encode("utf-16-le") in data, f"{dll} of {part} was not really looked into.")
             need(mark.encode("utf-16-le") not in data, f"{dll} of {part} is of the test build.")
@@ -335,6 +341,8 @@ def main(arguments):
     print(f"config={image.id}")
     for path, data in sorted(files.items()):
         print(f"{fingerprint(data)} {len(data):>9,} {path}", file=sys.stderr)
+    # Only reached when check_roots found both in the base's own layers.
+    print(f"The base holds the roots of Azure's database: {', '.join(sorted(ROOTS))}.", file=sys.stderr)
     print(f"{len(files)} files of ours, {sum(map(len, files.values())):,} bytes, on {len(base['rootfs']['diff_ids'])} layers of the base.", file=sys.stderr)
     return 0
 
