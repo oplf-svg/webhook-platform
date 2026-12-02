@@ -239,6 +239,7 @@ def wrong_code():
         change("aws.reasons_swapped", "On DynamoDB the reasons of a cancelled transaction are read the other way round", (quick,), dynamo,
                ("when (Reason(problem, 0) == Failed)\n        {\n            return Taken.Already;\n        }\n        catch (TransactionCanceledException problem) when (Reason(problem, 1) == Failed)",
                 "when (Reason(problem, 1) == Failed)\n        {\n            return Taken.Already;\n        }\n        catch (TransactionCanceledException problem) when (Reason(problem, 0) == Failed)")),
+        change("aws.handler_renamed", "The handler is renamed, and Lambda no longer finds the one that the stack names", (quick,), "src/Platform.Lambda/Entry.cs", ("public async Task<Stream> HandleAsync(Stream input)", "public async Task<Stream> HandleEventAsync(Stream input)")),
         change("aws.oldest_first", "On DynamoDB the page gets the oldest runs", (quick,), dynamo, ("ScanIndexForward = false,", "ScanIndexForward = true,")),
         # GitHub's deliveries and the page "live".
         change("github.any_signature", "GitHub's signature is not looked at", (quick, steps), "src/Platform.Core/GitHub.cs",

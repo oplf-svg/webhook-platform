@@ -476,6 +476,39 @@ public sealed class LambdaTests : IDisposable
         }
     }
 
+    // What the stack gives Lambda: the handler as docs/container.md names it. Lambda finds it by these names alone, and only
+    // when the function is first called on AWS; so it is looked up here the same way, and called once.
+
+    [Fact]
+    public async Task The_handler_that_the_docs_name_is_one_that_Lambda_can_call()
+    {
+        var docs = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(docs.FullName, "docs", "container.md")))
+            docs = docs.Parent ?? throw new FileNotFoundException("docs/container.md");
+        var named = System.Text.RegularExpressions.Regex.Match(await File.ReadAllTextAsync(Path.Combine(docs.FullName, "docs", "container.md")), "`([A-Za-z.]+)::([A-Za-z.]+)::([A-Za-z]+)`");
+        Assert.True(named.Success, "docs/container.md names no handler");
+        var (assemblyName, typeName, methodName) = (named.Groups[1].Value, named.Groups[2].Value, named.Groups[3].Value);
+
+        var assembly = typeof(Receiver).Assembly;
+        Assert.Equal(assemblyName, assembly.GetName().Name);
+        var type = assembly.GetType(typeName);
+        Assert.NotNull(type);
+        Assert.True(type.IsPublic && !type.IsAbstract, $"{typeName} is not a public class that can be made");
+        Assert.NotNull(type.GetConstructor(Type.EmptyTypes));
+        // One method of that name, or Lambda cannot tell which: an instance's, taking the event and giving the answer as streams.
+        var methods = type.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static).Where(method => method.Name == methodName).ToList();
+        var handler = Assert.Single(methods);
+        Assert.False(handler.IsStatic);
+        Assert.Equal([typeof(Stream)], handler.GetParameters().Select(parameter => parameter.ParameterType));
+        Assert.Equal(typeof(Task<Stream>), handler.ReturnType);
+
+        // Called as Lambda calls it, with an event that is no event: no setting and no store is needed to answer that.
+        var answer = await (Task<Stream>)handler.Invoke(Activator.CreateInstance(type), [new MemoryStream("not an event"u8.ToArray())])!;
+        using var read = new StreamReader(answer);
+        var written = JsonNode.Parse(await read.ReadToEndAsync())!;
+        Assert.Equal((400, true), (written["statusCode"]!.GetValue<int>(), written["isBase64Encoded"]!.GetValue<bool>()));
+    }
+
     // The shapes of a function URL.
 
     [Fact]
