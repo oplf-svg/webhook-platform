@@ -99,7 +99,7 @@ There are two layers, and each is tested alone:
 | 4 | The same event comes several times at the same moment, also to different copies | One effect |
 | 5 | The same id comes with other bodies | The first stays, the others are kept beside it |
 | 6 | The API is killed after the check, or after storing and before the answer | The feed repeats it. One effect |
-| 7 | The worker is killed after the claim, after the mark, after the effect, or after the commit | One effect |
+| 7 | The worker is killed after the claim, after the mark, after the effect, or after the commit. Also inside the API (`PLATFORM_WORKER=inside`), which then dies with it | One effect |
 | 8 | A worker stops for longer than its claim, and then goes on | One effect, not its own |
 | 9 | A worker stops in the middle of its transaction | The database ends it. The others go on |
 | 10 | The connection breaks at any moment, also after the database has committed and before it has said so | One effect. For the feed it is already there |
@@ -107,9 +107,9 @@ There are two layers, and each is tested alone:
 | 12 | An event kills every worker that touches it | Set aside after five times, and said in the log. All others are done, also those that went down with it |
 | 13 | An event cannot be understood | Set aside with a reason. Nothing is lost |
 | 14 | Somebody holds what an event needs, for longer than five attempts would take | It waits. Then it is done |
-| 15 | A worker is asked to stop | It finishes what it has and claims nothing more |
+| 15 | A worker is asked to stop, also inside the API | It finishes what it has and claims nothing more. Inside the API, the API first finishes its requests |
 | 16 | The standby of the database does not answer | Nothing is accepted that only one of the two has |
-| 17 | The tables are missing, or a right | The API is not ready, and the worker ends and says so |
+| 17 | The tables are missing, or a right | The API is not ready, and the worker ends and says so. Inside the API, the whole process ends with 1 |
 | 18 | The same order number comes from two channels of a shop, or again from one of them with another id | From two channels: two orders. Again from one: one order, and the second event is set aside with a reason |
 
 The counting is done from outside, by a program in another language that knows what it sent and reads the tables itself.

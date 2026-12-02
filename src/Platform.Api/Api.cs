@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Npgsql;
 using Platform.Core;
 using Platform.Data;
@@ -17,6 +18,9 @@ public static partial class Api
             server.Limits.MaxRequestHeadersTotalSize = 8 * 1024;
             server.Limits.MaxRequestHeaderCount = 40;
             server.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(5);
+            // A body that trickles in holds its memory for long: at least 4 KB a second after the first 5 seconds, so the
+            // largest one is in or cut off after about a minute.
+            server.Limits.MinRequestBodyDataRate = new MinDataRate(bytesPerSecond: 4096, gracePeriod: TimeSpan.FromSeconds(5));
         });
 
         var source = Database.Open(name => builder.Configuration[name], "api");
@@ -45,13 +49,16 @@ public static partial class Api
         if (inside)
         {
             var settings = WorkerSettings.Read(builder.Configuration);
-            var pool = Database.Open(name => builder.Configuration[name], "worker");
+            // Its own pool, with no more connections than loops and one for setting aside: Maximum Pool Size is then the API's.
+            var pool = Database.Open(name => name == "PLATFORM_DATABASE" && builder.Configuration[name] is { Length: > 0 } connection
+                ? new NpgsqlConnectionStringBuilder(connection) { MaxPoolSize = settings.Loops + 1 }.ConnectionString
+                : builder.Configuration[name], "worker");
             work = new Inbox(pool);
             builder.Services.AddHostedService(services => new EventWorker(pool, work, new Ledger(), settings, services.GetRequiredService<ILogger<EventWorker>>()));
         }
 
         // Asked to stop, the server ends first and takes nothing new; then the worker finishes its events. Both together in
-        // this time, which the platform has to wait for.
+        // this time, which is shorter than the 30 seconds that platforms wait before they kill.
         builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = StopTime);
 
         var app = builder.Build();
@@ -97,14 +104,16 @@ public static partial class Api
     }
 
     /// <summary>How long the API may take to stop, with its worker if it has one.</summary>
-    public static readonly TimeSpan StopTime = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan StopTime = TimeSpan.FromSeconds(25);
 
     /// <summary>
     /// 0 when it was asked to stop and finished. 1 when its worker broke or could not finish in time: that must not look as if
     /// all was well, and the platform starts it again.
     /// </summary>
-    public static int ExitCode(WebApplication app) =>
-        app.Services.GetServices<IHostedService>().OfType<EventWorker>().SingleOrDefault() is { } worker && worker.ExecuteTask is not { IsCompletedSuccessfully: true } ? 1 : 0;
+    public static int ExitCode(EventWorker? worker) => worker is not null && worker.ExecuteTask is not { IsCompletedSuccessfully: true } ? 1 : 0;
+
+    /// <summary>The worker inside, if there is one. Asked for before the app runs: running ends with the app disposed.</summary>
+    public static EventWorker? Worker(WebApplication app) => app.Services.GetServices<IHostedService>().OfType<EventWorker>().SingleOrDefault();
 
     [LoggerMessage(LogLevel.Error, "not ready")]
     static partial void NotReady(ILogger log, Exception problem);

@@ -148,6 +148,10 @@ def test_7_one_process_is_killed(world, sent, make_sender, feeds, point):
     feed.start()
     assert doomed.wait() == -9
     assert world.reached() == [(doomed.pid, point, "kill")]
+    if point != "api.after_store" and point != "worker.after_commit":
+        # What the killed one held is left behind, and the next one has to take it up. (After the commit, or with the API's
+        # kill, every event that was stored may already be done.)
+        assert world.unsettled()
     world.api("next", port=port, inside=True)
     feed.join(60)
     assert not feed.is_alive()
@@ -162,8 +166,8 @@ def test_7_one_process_is_asked_to_stop_while_events_come(world, sent, make_send
     feed.start()
     wait_until("some events are in", lambda: world.one("select count(*) from inbox") >= 5)
     first.ask_to_stop()
-    # The server ends first and takes nothing new, then the worker finishes what it has: 0, within the 30 seconds.
-    assert first.wait(35) == 0, first.log.read_text(encoding="utf-8")
+    # The server ends first and takes nothing new, then the worker finishes what it holds: 0, within the 25 seconds.
+    assert first.wait(30) == 0, first.log.read_text(encoding="utf-8")
     world.api("second", port=port, inside=True)
     feed.join(60)
     assert not feed.is_alive()

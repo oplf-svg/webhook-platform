@@ -47,7 +47,8 @@ public sealed class OneProcessTests : IDisposable
     {
         await using var app = word is null ? Build() : Build($"--PLATFORM_WORKER={word}");
         Assert.Empty(Workers(app));
-        Assert.Equal(0, Platform.Api.Api.ExitCode(app));
+        Assert.Null(Platform.Api.Api.Worker(app));
+        Assert.Equal(0, Platform.Api.Api.ExitCode(null));
     }
 
     [Fact]
@@ -56,18 +57,24 @@ public sealed class OneProcessTests : IDisposable
         await using var app = Build("--PLATFORM_WORKER=inside");
         Assert.Single(Workers(app));
         // The host stops its services in the reverse order. So the server, being last, stops first and takes nothing new; then
-        // the worker finishes what it has.
+        // the worker finishes what it has. GenericWebHostService is ASP.NET's own name for the server's service: if a new
+        // version names it otherwise, this test has to learn it.
         var services = app.Services.GetServices<IHostedService>().ToList();
         Assert.Equal("GenericWebHostService", services[^1].GetType().Name);
         Assert.True(services.FindIndex(service => service is EventWorker) < services.Count - 1);
         var options = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<HostOptions>>().Value;
-        Assert.Equal(TimeSpan.FromSeconds(30), options.ShutdownTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(25), options.ShutdownTimeout);
         Assert.False(options.ServicesStopConcurrently);
     }
 
     [Fact]
-    public void The_API_alone_has_the_same_time_to_stop() =>
-        Assert.Equal(TimeSpan.FromSeconds(30), Build().Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<HostOptions>>().Value.ShutdownTimeout);
+    public async Task The_API_alone_has_the_same_time_to_stop_and_no_body_may_trickle()
+    {
+        await using var app = Build();
+        Assert.Equal(TimeSpan.FromSeconds(25), app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<HostOptions>>().Value.ShutdownTimeout);
+        var rate = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Server.Kestrel.Core.KestrelServerOptions>>().Value.Limits.MinRequestBodyDataRate!;
+        Assert.Equal((4096d, TimeSpan.FromSeconds(5)), (rate.BytesPerSecond, rate.GracePeriod));
+    }
 
     [Theory]
     [InlineData("PLATFORM_LOOPS", "many")]
@@ -142,6 +149,7 @@ public sealed class OneProcessDatabaseTests(TestDatabase database) : IClassFixtu
     public async Task One_process_takes_the_event_makes_its_effect_once_and_stops_with_0()
     {
         var app = Build(database.Connection);
+        var worker = Platform.Api.Api.Worker(app);
         var running = app.RunAsync();
         try
         {
@@ -158,10 +166,51 @@ public sealed class OneProcessDatabaseTests(TestDatabase database) : IClassFixtu
         {
             await app.StopAsync();
             await running.WaitAsync(TimeSpan.FromSeconds(35));
-            await app.DisposeAsync();
         }
 
-        Assert.Equal(0, Platform.Api.Api.ExitCode(app));
+        Assert.Equal(0, Platform.Api.Api.ExitCode(worker));
+    }
+
+    [Fact]
+    public async Task Asked_to_stop_it_finishes_a_request_that_has_begun_and_ends_with_0()
+    {
+        var app = Build(database.Connection);
+        var worker = Platform.Api.Api.Worker(app);
+        var running = app.RunAsync();
+        Task stopping = Task.CompletedTask;
+        try
+        {
+            var address = Address(app);
+            var body = Sender.Order("N-late", cents: 900);
+            var at = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var head = $"POST /hooks/north-web HTTP/1.1\r\nhost: x\r\ncontent-length: {body.Length}\r\nconnection: close\r\nwebhook-id: late\r\n" +
+                       $"webhook-timestamp: {at}\r\nwebhook-signature: {Sender.Sign(North, "late", at, body)}\r\n\r\n";
+            using var line = new System.Net.Sockets.TcpClient();
+            await line.ConnectAsync(address.Host, address.Port);
+            var stream = line.GetStream();
+            await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(head).Concat(body[..10]).ToArray());
+            await Task.Delay(300);
+            // Asked to stop while the event is still coming in: the server finishes it. The worker finishes what it holds and
+            // claims nothing more, so the event may wait for the next process. It is kept, once.
+            stopping = app.StopAsync();
+            await Task.Delay(500);
+            await stream.WriteAsync(body.AsMemory(10));
+            var answer = new byte[200];
+            var length = await stream.ReadAsync(answer);
+            Assert.StartsWith("HTTP/1.1 202", System.Text.Encoding.ASCII.GetString(answer, 0, length));
+            await stopping.WaitAsync(TimeSpan.FromSeconds(30));
+            await running.WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Equal(1L, await database.AskAsync<long>("select count(*) from inbox where event_id = 'late'"));
+            Assert.Equal(0, Platform.Api.Api.ExitCode(worker));
+        }
+        finally
+        {
+            if (!running.IsCompleted)
+            {
+                await app.StopAsync();
+                await running.WaitAsync(TimeSpan.FromSeconds(35));
+            }
+        }
     }
 
     [Fact]
@@ -170,8 +219,18 @@ public sealed class OneProcessDatabaseTests(TestDatabase database) : IClassFixtu
         // A database without the tables: the worker breaks at its first claim, as it does on its own.
         var empty = new NpgsqlConnectionStringBuilder(database.Connection) { Database = "postgres" }.ConnectionString;
         var app = Build(empty);
-        await app.RunAsync().WaitAsync(TimeSpan.FromSeconds(30));
-        Assert.Equal(1, Platform.Api.Api.ExitCode(app));
-        await app.DisposeAsync();
+        var worker = Platform.Api.Api.Worker(app);
+        var running = app.RunAsync();
+        try
+        {
+            await running.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            if (!running.IsCompleted)
+                await app.StopAsync();
+        }
+
+        Assert.Equal(1, Platform.Api.Api.ExitCode(worker));
     }
 }
