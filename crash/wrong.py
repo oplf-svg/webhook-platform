@@ -68,8 +68,8 @@ def wrong_sql():
 def wrong_code():
     quick, steps, storm = "quick", "steps", "storm"
     signature, envelope, feeds = "src/Platform.Core/Signature.cs", "src/Platform.Core/Envelope.cs", "src/Platform.Core/Feeds.cs"
-    receiver, api, worker = "src/Platform.Api/Receiver.cs", "src/Platform.Api/Api.cs", "src/Platform.Worker/EventWorker.cs"
-    settings, database, ledger = "src/Platform.Worker/WorkerSettings.cs", "src/Platform.Data/Database.cs", "src/Platform.Data/Ledger.cs"
+    receiver, api, worker = "src/Platform.Api/Receiver.cs", "src/Platform.Api/Api.cs", "src/Platform.Data/EventWorker.cs"
+    settings, database, ledger = "src/Platform.Data/WorkerSettings.cs", "src/Platform.Data/Database.cs", "src/Platform.Data/Ledger.cs"
     tokens, roles = "src/Platform.Data/EntraTokens.cs", "src/Platform.Data/Roles.cs"
     aws, dynamo, aws_settings, store = "src/Platform.Lambda/Receiver.cs", "src/Platform.Lambda/Dynamo.cs", "src/Platform.Lambda/Settings.cs", "src/Platform.Lambda/Store.cs"
 
@@ -156,6 +156,17 @@ def wrong_code():
         change("work.goes_on_with_less", "When one of its loops breaks, a worker goes on with the others", (steps,), worker, ("await stop.CancelAsync();", "await Task.Yield();"), steps="says_so"),
         change("work.same_moment", "Events that met trouble come back together", (quick,), settings, ("TroubleDelay * (1 + Random.Shared.NextDouble())", "TroubleDelay * (2 - Random.Shared.Next(1))")),
         change("work.same_wait", "Each wait is as short as the first", (quick,), settings, ("Math.Pow(2, Math.Clamp(attempt, 1, 12) - 1)", "Math.Pow(1, Math.Clamp(attempt, 1, 12) - 1)")),
+        # One process for both (PLATFORM_WORKER=inside).
+        change("one.no_worker", "With PLATFORM_WORKER=inside the API takes events, and nothing makes their effect", (quick, steps), api,
+               ("builder.Services.AddHostedService(services => new EventWorker(pool, work, new Ledger(), settings, services.GetRequiredService<ILogger<EventWorker>>()));", "_ = (pool, settings);"),
+               steps="test_7_one"),
+        change("one.any_word", "Another word than \"inside\" also puts the worker into the API", (quick,), api, ('"inside" => true,', '"inside" or "yes" => true,')),
+        change("one.stop_together", "Asked to stop, the server and the worker end at the same moment, so an event taken at the end may wait", (quick,), api,
+               ("options => options.ShutdownTimeout = StopTime);", "options => (options.ShutdownTimeout, options.ServicesStopConcurrently) = (StopTime, true));")),
+        change("one.short_stop", "The API with its worker has 5 seconds to stop", (quick,), api, ("TimeSpan.FromSeconds(30);", "TimeSpan.FromSeconds(5);")),
+        change("one.broken_is_fine", "An API whose worker broke ends with 0", (quick,), api, ("IsCompletedSuccessfully: true } ? 1 : 0;", "IsCompletedSuccessfully: true } ? 0 : 0;")),
+        change("one.same_pool", "The worker uses the API's pool, and nobody can tell them apart", (quick,), api,
+               ('var pool = Database.Open(name => builder.Configuration[name], "worker");', "var pool = source;")),
         change("database.never_lets_go", "A stopped worker holds its rows for ever", (steps,), database, (" -c idle_in_transaction_session_timeout=5s -c transaction_timeout=10s", ""), steps="test_9"),
         change("effect.forgets_the_sum", "The total is only the last amount", (quick, storm), "db/effect.sql", ("total.cents + excluded.cents", "excluded.cents")),
         change("effect.no_safety_net", "There is no safety net", (quick,), "db/002_orders.sql", ("constraint orders_once unique (shop, feed, number)", "constraint orders_once check (shop <> number)")),

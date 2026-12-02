@@ -169,6 +169,10 @@ class Container(unittest.TestCase):
         self.assertTrue(box.running(), box.said())
         return box
 
+    def inside(self):
+        """The API that also runs the worker, as one container on Azure: a quarter of a processor and 512 MB."""
+        return Box(settings={"PLATFORM_DATABASE": DATABASE, "PLATFORM_FEEDS": "/feeds/feeds.json", "PLATFORM_WORKER": "inside"}, feeds=self.feeds, port=free_port(), own=["--cpus", "0.25"])
+
     def worker(self, *words, **settings):
         return Box(WORKER, *words, settings={"PLATFORM_DATABASE": DATABASE} | settings)
 
@@ -230,6 +234,10 @@ class Container(unittest.TestCase):
         self.assertIn("inbox", worker.said())
         api.signal("TERM")
         self.assertEqual(api.code(40), 0)
+        # The API with its worker inside breaks with it, and says so: the platform starts it again.
+        both = self.inside()
+        self.assertEqual(both.code(40), 1, both.said())
+        self.assertIn("inbox", both.said())
 
     def test_06_migration(self):
         holder = subprocess.Popen(["docker", "exec", f"{NAME}-db", "psql", "--username", "postgres", "--dbname", "platform", "--command", "select pg_advisory_lock(4711), pg_sleep(8)"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -270,6 +278,19 @@ class Container(unittest.TestCase):
         worker.signal("TERM")
         self.assertEqual(worker.code(20), 0, worker.said())
         FACTS["seconds until an idle worker had ended"] = round(time.monotonic() - began, 1)
+
+    def test_08b_one_process_takes_the_event_makes_its_effect_and_stops_when_asked(self):
+        both = self.inside()
+        wait_until("the API with its worker is ready", lambda: both.ask("GET", "/health/ready") == 200 or not both.running(), 60)
+        self.assertTrue(both.running(), both.said())
+        body = event(8)
+        self.assertEqual(both.ask("POST", "/hooks/north-web", body, signed("eight", body)), 202)
+        wait_until("the event is done", lambda: sql("select state from inbox where event_id = 'eight'") == "done")
+        self.assertEqual(sql("select count(*) from orders where number = 'A-8'"), "1")
+        began = time.monotonic()
+        both.signal("TERM")
+        self.assertEqual(both.code(35), 0, both.said())
+        FACTS["seconds until the API with its worker had ended"] = round(time.monotonic() - began, 1)
 
     def test_09_a_request_that_has_begun_is_finished(self):
         api = self.api()

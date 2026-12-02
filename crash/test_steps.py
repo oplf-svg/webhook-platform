@@ -138,6 +138,38 @@ def test_7_the_worker_is_killed(world, sent, make_sender, feeds, point):
     check(world, sent)
 
 
+# One process that takes the events and makes their effect (PLATFORM_WORKER=inside), as on Azure. A kill ends both at once.
+@pytest.mark.parametrize("point", ["api.after_store", "worker.after_claim", "worker.after_mark", "worker.after_effect", "worker.after_commit"])
+def test_7_one_process_is_killed(world, sent, make_sender, feeds, point):
+    port = free_port()
+    doomed = world.api("doomed", [f"{point}:kill:3"], port, inside=True)
+    sender = make_sender(world)
+    feed = threading.Thread(target=lambda: [sender.deliver(event) for event in some(feeds, 12)])
+    feed.start()
+    assert doomed.wait() == -9
+    assert world.reached() == [(doomed.pid, point, "kill")]
+    world.api("next", port=port, inside=True)
+    feed.join(60)
+    assert not feed.is_alive()
+    check(world, sent)
+
+
+def test_7_one_process_is_asked_to_stop_while_events_come(world, sent, make_sender, feeds):
+    port = free_port()
+    first = world.api("first", port=port, inside=True)
+    sender = make_sender(world)
+    feed = threading.Thread(target=lambda: [sender.deliver(event) for event in some(feeds, 40)])
+    feed.start()
+    wait_until("some events are in", lambda: world.one("select count(*) from inbox") >= 5)
+    first.ask_to_stop()
+    # The server ends first and takes nothing new, then the worker finishes what it has: 0, within the 30 seconds.
+    assert first.wait(35) == 0, first.log.read_text(encoding="utf-8")
+    world.api("second", port=port, inside=True)
+    feed.join(60)
+    assert not feed.is_alive()
+    check(world, sent)
+
+
 def test_8_a_worker_stops_for_longer_than_its_claim(world, sent, make_sender, feeds):
     world.api()
     slow = world.worker("slow", ["worker.after_claim:stop:1"])
@@ -528,10 +560,12 @@ def test_github_2_the_worker_is_killed(make_world, point):
     assert runs(world) == {run: (1, "completed", "success" if run % 3 else "failure", "02:22:00", 3) for run in range(1, 5)}
 
 
-def test_github_3_a_flood(make_world):
+@pytest.mark.parametrize("inside", [False, True], ids=["apart", "inside"])
+def test_github_3_a_flood(make_world, inside):
     world, hub, _ = github_world(make_world, PLATFORM_LIVE_REPOSITORY="oplf-svg/cloud-labs", PLATFORM_LIVE_ORIGINS="https://site.example")
-    api = world.api()
-    world.worker()
+    api = world.api(inside=inside)
+    if not inside:
+        world.worker()
     port = world.ports[0]
     over = threading.Event()
     refused = collections.Counter()

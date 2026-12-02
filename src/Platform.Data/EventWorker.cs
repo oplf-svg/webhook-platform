@@ -2,9 +2,8 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using Platform.Core;
-using Platform.Data;
 
-namespace Platform.Worker;
+namespace Platform.Data;
 
 /// <summary>Takes events from the inbox and makes their effect, each exactly once.</summary>
 public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Ledger ledger, WorkerSettings settings, ILogger<EventWorker> log) : BackgroundService

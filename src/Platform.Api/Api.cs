@@ -33,10 +33,32 @@ public static partial class Api
                 : new LiveFeed(new Live(source), repository, Origins(Setting("PLATFORM_LIVE_ORIGINS")), clock ?? TimeProvider.System)
             : null;
 
+        // With PLATFORM_WORKER=inside the API also makes the effect of the events, so one small container is enough. The worker
+        // has its own pool, under its own name, and the same settings as the worker on its own.
+        var inside = builder.Configuration["PLATFORM_WORKER"] switch
+        {
+            null or "" => false,
+            "inside" => true,
+            _ => throw new InvalidOperationException("PLATFORM_WORKER has to be \"inside\" or not set."),
+        };
+        Inbox? work = null;
+        if (inside)
+        {
+            var settings = WorkerSettings.Read(builder.Configuration);
+            var pool = Database.Open(name => builder.Configuration[name], "worker");
+            work = new Inbox(pool);
+            builder.Services.AddHostedService(services => new EventWorker(pool, work, new Ledger(), settings, services.GetRequiredService<ILogger<EventWorker>>()));
+        }
+
+        // Asked to stop, the server ends first and takes nothing new; then the worker finishes its events. Both together in
+        // this time, which the platform has to wait for.
+        builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = StopTime);
+
         var app = builder.Build();
         // Made now, so that a setting, a feed or a statement that is missing stops the start and not the first event.
         var inbox = app.Services.GetRequiredService<Inbox>();
         inbox.ReadyToStore();
+        work?.ReadyToWork();
         var receiver = app.Services.GetRequiredService<Receiver>();
         app.MapPost("/hooks/{feed}", receiver.ReceiveAsync);
         if (live is not null)
@@ -73,6 +95,16 @@ public static partial class Api
         string Setting(string name) =>
             builder.Configuration[name] is { Length: > 0 } value ? value : throw new InvalidOperationException($"{name} is not set.");
     }
+
+    /// <summary>How long the API may take to stop, with its worker if it has one.</summary>
+    public static readonly TimeSpan StopTime = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// 0 when it was asked to stop and finished. 1 when its worker broke or could not finish in time: that must not look as if
+    /// all was well, and the platform starts it again.
+    /// </summary>
+    public static int ExitCode(WebApplication app) =>
+        app.Services.GetServices<IHostedService>().OfType<EventWorker>().SingleOrDefault() is { } worker && worker.ExecuteTask is not { IsCompletedSuccessfully: true } ? 1 : 0;
 
     [LoggerMessage(LogLevel.Error, "not ready")]
     static partial void NotReady(ILogger log, Exception problem);
