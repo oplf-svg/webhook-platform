@@ -49,9 +49,11 @@ public static partial class Api
         if (inside)
         {
             var settings = WorkerSettings.Read(builder.Configuration);
-            // Its own pool, with no more connections than loops and one for setting aside: Maximum Pool Size is then the API's.
+            // Its own pool. Each loop holds one connection at a time, so it needs no more than one for each and one to spare;
+            // Maximum Pool Size of PLATFORM_DATABASE is then the API's alone.
+            var most = (int)Math.Min(settings.Loops + 1L, 100);
             var pool = Database.Open(name => name == "PLATFORM_DATABASE" && builder.Configuration[name] is { Length: > 0 } connection
-                ? new NpgsqlConnectionStringBuilder(connection) { MaxPoolSize = settings.Loops + 1 }.ConnectionString
+                ? Smaller(new NpgsqlConnectionStringBuilder(connection), most)
                 : builder.Configuration[name], "worker");
             work = new Inbox(pool);
             builder.Services.AddHostedService(services => new EventWorker(pool, work, new Ledger(), settings, services.GetRequiredService<ILogger<EventWorker>>()));
@@ -101,6 +103,12 @@ public static partial class Api
 
         string Setting(string name) =>
             builder.Configuration[name] is { Length: > 0 } value ? value : throw new InvalidOperationException($"{name} is not set.");
+    }
+
+    static string Smaller(NpgsqlConnectionStringBuilder connection, int most)
+    {
+        (connection.MinPoolSize, connection.MaxPoolSize) = (Math.Min(connection.MinPoolSize, most), most);
+        return connection.ConnectionString;
     }
 
     /// <summary>How long the API may take to stop, with its worker if it has one.</summary>

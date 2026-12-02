@@ -150,7 +150,8 @@ public sealed class OneProcessDatabaseTests(TestDatabase database) : IClassFixtu
     {
         var app = Build(database.Connection);
         var worker = Platform.Api.Api.Worker(app);
-        var running = app.RunAsync();
+        await app.StartAsync();
+        var running = app.WaitForShutdownAsync();
         try
         {
             var address = Address(app);
@@ -166,6 +167,7 @@ public sealed class OneProcessDatabaseTests(TestDatabase database) : IClassFixtu
         {
             await app.StopAsync();
             await running.WaitAsync(TimeSpan.FromSeconds(35));
+            await app.DisposeAsync();
         }
 
         Assert.Equal(0, Platform.Api.Api.ExitCode(worker));
@@ -176,7 +178,8 @@ public sealed class OneProcessDatabaseTests(TestDatabase database) : IClassFixtu
     {
         var app = Build(database.Connection);
         var worker = Platform.Api.Api.Worker(app);
-        var running = app.RunAsync();
+        await app.StartAsync();
+        var running = app.WaitForShutdownAsync();
         Task stopping = Task.CompletedTask;
         try
         {
@@ -210,6 +213,8 @@ public sealed class OneProcessDatabaseTests(TestDatabase database) : IClassFixtu
                 await app.StopAsync();
                 await running.WaitAsync(TimeSpan.FromSeconds(35));
             }
+
+            await app.DisposeAsync();
         }
     }
 
@@ -228,7 +233,10 @@ public sealed class OneProcessDatabaseTests(TestDatabase database) : IClassFixtu
         finally
         {
             if (!running.IsCompleted)
+            {
                 await app.StopAsync();
+                await running.WaitAsync(TimeSpan.FromSeconds(35));
+            }
         }
 
         Assert.Equal(1, Platform.Api.Api.ExitCode(worker));

@@ -64,7 +64,7 @@ Anything else that is wrong stops the start too, with the message of what could 
 | `PLATFORM_DATABASE_IDENTITY` | all, with `entra` | The client id (a GUID) of the identity whose token is fetched |
 | `IDENTITY_ENDPOINT`, `IDENTITY_HEADER` | all, with `entra` | Set by Azure Container Apps: where on the same machine a token is fetched, and the header that proves the program may. The address has to be on this machine |
 | `PLATFORM_FEEDS` | API | The path of the file with the feeds. It is read once, so other feeds need a new start |
-| `PLATFORM_WORKER` | API | `inside`: the API also runs the worker, in the same process, with a pool of its own under the name `worker`. Not set or empty: the API alone. Any other word stops the start. Then `Maximum Pool Size` counts twice, once for each pool |
+| `PLATFORM_WORKER` | API | `inside`: the API also runs the worker, in the same process, with a pool of its own under the name `worker`. Not set or empty: the API alone. Any other word stops the start. The worker's pool then holds at most `PLATFORM_LOOPS` + 1 connections, and `Maximum Pool Size` is the API's alone |
 | `PLATFORM_LOOPS`, `PLATFORM_LEASE_MS`, `PLATFORM_PAUSE_MS`, `PLATFORM_MAX_ATTEMPTS`, `PLATFORM_FIRST_DELAY_MS`, `PLATFORM_TROUBLE_DELAY_MS` | Worker, and the API with `PLATFORM_WORKER=inside` | Whole numbers above 0. Without them 4, 30000, 250, 5, 1000 and 5000 |
 
 ## The box
