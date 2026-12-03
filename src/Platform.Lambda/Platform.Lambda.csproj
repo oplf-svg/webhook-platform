@@ -5,11 +5,14 @@
     <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
   </PropertyGroup>
   <ItemGroup>
-    <!-- AWS's own libraries for DynamoDB and for the secret in SSM, which sign each request. Lambda's own packages are not needed:
-         the handler takes and gives a Stream, which the managed runtime passes as it is. -->
+    <!-- AWS's own libraries for DynamoDB and for the secret in SSM, which sign each request. -->
     <PackageReference Include="AWSSDK.Core" />
     <PackageReference Include="AWSSDK.DynamoDBv2" />
     <PackageReference Include="AWSSDK.SimpleSystemsManagement" />
+    <!-- Our code uses nothing of it: the handler takes and gives a Stream. But Lambda's managed .NET starts its own program with this
+         folder's deps.json, and that program needs Amazon.Lambda.Core before it calls us. Without it every start ends with
+         "Could not load file or assembly 'Amazon.Lambda.Core'". image_look.py refuses an image whose lambda/ does not hold it. -->
+    <PackageReference Include="Amazon.Lambda.Core" />
     <ProjectReference Include="../Platform.Core/Platform.Core.csproj" />
     <InternalsVisibleTo Include="Platform.Tests" />
   </ItemGroup>

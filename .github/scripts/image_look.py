@@ -28,6 +28,10 @@ PROGRAMS = {"api": "Platform.Api", "worker": "Platform.Worker", "lambda": "Platf
 # What each wants to run on. The receiver for AWS runs on Lambda's own .NET, which has no ASP.NET, and needs nothing of the database.
 FRAMEWORKS = {"api": {"Microsoft.AspNetCore.App"}, "worker": {"Microsoft.AspNetCore.App"}, "lambda": {"Microsoft.NETCore.App"}}
 WITHOUT = {"lambda": {"Platform.Data.dll", "Npgsql.dll"}}
+# What Lambda's managed .NET loads from the function's own folder, by its deps.json, before it ever calls the handler: its own
+# program needs Amazon.Lambda.Core and takes it only from there. Without it every start ends at once and every call is
+# answered with 502, so an image without it must not be published.
+LOADED = {"lambda": {"Amazon.Lambda.Core"}}
 # Whoever can change one of these can stand in for the database. Amazon's three roots for London are of May 2021 and last until
 # 2061 and 2121. Read on 24 November 2026 from https://truststore.pki.rds.amazonaws.com/eu-west-2/eu-west-2-bundle.pem
 CERTIFICATES = {"app/certificates/aws-rds-eu-west-2.pem": "sha256:17c557502061c4879b844fff983288a2fb07d520f4cf2a5de60f5cda800a4494"}
@@ -276,8 +280,12 @@ def check_programs(files, locks, commit):
         names = {one["name"] for one in frameworks}
         need(FRAMEWORKS[part] <= names and (part != "lambda" or names == FRAMEWORKS[part]) and all(one["version"].startswith("10.0.") for one in frameworks), f"{part} wants another runtime than the base has.")
         need(not any(f"app/{part}/{dll}" in files for dll in WITHOUT.get(part, ())), f"{part} holds what it must not need.")
-        inside = {tuple(key.split("/")): value["sha512"] for key, value in json.loads(files[f"app/{part}/{name}.deps.json"])["libraries"].items() if value["type"] != "project"}
+        deps = json.loads(files[f"app/{part}/{name}.deps.json"])
+        inside = {tuple(key.split("/")): value["sha512"] for key, value in deps["libraries"].items() if value["type"] != "project"}
         need(inside == locks[part], f"The packages of {part} are not the locked ones: {sorted(inside)}.")
+        for package in LOADED.get(part, ()):
+            named = {pathlib.PurePosixPath(asset).name for target in deps.get("targets", {}).values() for key, library in target.items() if key.split("/")[0] == package for asset in library.get("runtime", {})}
+            need(f"{package}.dll" in named and f"app/{part}/{package}.dll" in files, f"{part} lacks {package}, which Lambda's runtime loads from it.")
         marks = {dll: mark for dll, mark in MARKS.items() if dll not in WITHOUT.get(part, ())}
         for dll in (f"{name}.dll", *marks):
             need(f"+{commit}".encode() in files.get(f"app/{part}/{dll}", b""), f"{dll} of {part} was not made from this commit.")

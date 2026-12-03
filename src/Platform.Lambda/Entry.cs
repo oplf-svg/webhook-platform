@@ -7,8 +7,9 @@ namespace Platform.Lambda;
 
 /// <summary>
 /// What Lambda's managed .NET runtime calls, as "Platform.Lambda::Platform.Lambda.Entry::HandleAsync": the event of the
-/// function URL as it came, and the answer as it goes. A Stream both ways, so no package of Lambda's is needed. The settings and
-/// the secret are read once for each copy of the function, and read again only if that failed.
+/// function URL as it came, and the answer as it goes. A Stream both ways, so no serializer of Lambda's is needed. The runtime's
+/// own program still needs Amazon.Lambda.Core beside this file: see the project file. The settings and the secret are read once
+/// for each copy of the function, and read again only if that failed.
 /// </summary>
 public sealed class Entry
 {
