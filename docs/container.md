@@ -13,6 +13,9 @@ fingerprint, never by a name that somebody could move.
 image: the deploy on AWS takes the folder out of the signed image, zips it, and gives it to Lambda's own .NET 10 with the handler
 `Platform.Lambda::Platform.Lambda.Entry::HandleAsync`. Its settings are `PLATFORM_LIVE_TABLE`, `PLATFORM_GITHUB_FEED`,
 `PLATFORM_GITHUB_SECRET_PARAMETER`, `PLATFORM_LIVE_REPOSITORY` and `PLATFORM_LIVE_ORIGINS`, and Lambda's own `AWS_REGION`.
+The folder holds `Amazon.Lambda.Core.dll`, named in its deps.json, although our code uses nothing of it: Lambda's own program
+loads it from the function's folder before it calls the handler, and without it every start ends at once. The image's look
+refuses an image whose `lambda/` lacks it.
 
 The entry point is always `/usr/bin/dotnet`. What comes after it says which program runs.
 

@@ -1,0 +1,4 @@
+Amazon.Lambda.Core 3.4.0, part of AWS Lambda for .NET by Amazon Web Services, https://github.com/aws/aws-lambda-dotnet
+
+Licensed under the Apache License, Version 2.0 (the package says "Apache-2.0"). Its full text is LICENSE, beside this file.
+The package brings no other package along. It is in lambda/ only because Lambda's managed .NET runtime loads it from there.

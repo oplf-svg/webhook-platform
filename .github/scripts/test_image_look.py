@@ -23,7 +23,7 @@ LICENCE = b"Apache License" * 20
 STAMP = f"1.0.0+{COMMIT}".encode()
 # Put together at run time, so that a check of these sources does not take the made-up folders for real ones.
 PERSON = "somebody"
-LOCKS = {"api": {("Npgsql", "10.0.3"): HASH}, "worker": {("Npgsql", "10.0.3"): HASH}, "lambda": {("AWSSDK.Core", "4.1.1.3"): HASH}}
+LOCKS = {"api": {("Npgsql", "10.0.3"): HASH}, "worker": {("Npgsql", "10.0.3"): HASH}, "lambda": {("Amazon.Lambda.Core", "3.4.0"): HASH, ("AWSSDK.Core", "4.1.1.3"): HASH}}
 ENV = ["PATH=/usr/bin", "APP_UID=1654", "ASPNETCORE_HTTP_PORTS=8080", "DOTNET_VERSION=10.0.15"]
 
 
@@ -68,7 +68,7 @@ def program(name, core=("order.placed",), data=("select pg_advisory_xact_lock",)
     files = {
         f"{name}.dll": text("PLATFORM_DATABASE") + stamp,
         f"{name}.runtimeconfig.json": json.dumps({"runtimeOptions": {"frameworks": [{"name": one, "version": version} for one in frameworks]}}).encode(),
-        f"{name}.deps.json": json.dumps({"libraries": libraries}).encode(),
+        f"{name}.deps.json": json.dumps({"targets": {".NETCoreApp,Version=v10.0": {key: {"runtime": {f"lib/net10.0/{key.split('/')[0]}.dll": {}}} for key in libraries}}, "libraries": libraries}).encode(),
         "Platform.Core.dll": text(*core) + stamp, "Platform.Data.dll": text(*data) + stamp, **{f"{package}.dll": text() for package, _ in (packages or {("Npgsql", "10.0.3"): HASH})},
         f"{name}.pdb": symbols(stamp), "Platform.Core.pdb": symbols(stamp), "Platform.Data.pdb": symbols(stamp),
     }
@@ -100,7 +100,7 @@ class Looked(unittest.TestCase):
         known = look.CERTIFICATES
         look.CERTIFICATES = {"app/certificates/aws-rds-eu-west-2.pem": fingerprint(CERTIFICATE)}
         self.addCleanup(setattr, look, "CERTIFICATES", known)
-        self.licences = {"LICENSE": LICENCE, "NOTICE": b"webhook-platform\nCopyright 2026 A Name\n", "npgsql.txt": b"Npgsql" * 50, "awssdk.core.txt": b"AWS SDK " * 50}
+        self.licences = {"LICENSE": LICENCE, "NOTICE": b"webhook-platform\nCopyright 2026 A Name\n", "npgsql.txt": b"Npgsql" * 50, "awssdk.core.txt": b"AWS SDK " * 50, "amazon.lambda.core.txt": b"AWS Lambda " * 50}
         apache = look.APACHE
         look.APACHE = fingerprint(LICENCE)
         self.addCleanup(setattr, look, "APACHE", apache)
@@ -141,7 +141,7 @@ class Looked(unittest.TestCase):
 
     def look(self, **how):
         self.write(**how)
-        return look.look(self.path, COMMIT, self.base, LOCKS)
+        return look.look(self.path, COMMIT, self.base, getattr(self, "locks", LOCKS))
 
     def refused(self, words, **how):
         with self.assertRaises(look.Refused) as caught:
@@ -152,8 +152,8 @@ class Looked(unittest.TestCase):
 
     def test_a_right_image_passes(self):
         image, files = self.look()
-        # 9 files of each program of PostgreSQL's, 7 of the receiver for AWS, the certificate, LICENSE, NOTICE and two licences.
-        self.assertEqual(len(files), 30)
+        # 9 files of each program of PostgreSQL's, 8 of the receiver for AWS, the certificate, LICENSE, NOTICE and three licences.
+        self.assertEqual(len(files), 32)
         self.assertRegex(image.id, "^sha256:[0-9a-f]{64}$")
 
     def test_the_roots_of_azure_s_database_come_with_the_base(self):
@@ -175,6 +175,23 @@ class Looked(unittest.TestCase):
                 self.refused("lambda wants another runtime")
         self.programs["lambda"] = fresh("lambda", database=True)
         self.refused("lambda holds what it must not need")
+
+    def test_the_receiver_for_aws_holds_what_lambda_s_runtime_loads(self):
+        # Lambda's own program needs Amazon.Lambda.Core from the function's folder. Without it each start ends with 502.
+        right = self.programs["lambda"]
+        deps = json.loads(right["Platform.Lambda.deps.json"])
+        without_target = {**deps, "targets": {name: {key: value for key, value in target.items() if not key.startswith("Amazon.Lambda.Core/")} for name, target in deps["targets"].items()}}
+        for words, programs in (("without the file", {key: value for key, value in right.items() if key != "Amazon.Lambda.Core.dll"}),
+                                ("not named by deps.json", right | {"Platform.Lambda.deps.json": json.dumps(without_target).encode()}),
+                                ("no targets at all", right | {"Platform.Lambda.deps.json": json.dumps({"libraries": deps["libraries"]}).encode()})):
+            with self.subTest(words):
+                self.programs["lambda"] = programs
+                self.refused("lambda lacks Amazon.Lambda.Core, which Lambda's runtime loads from it")
+        # As a lock file without it would have it: the package is gone from the lock, the deps.json and the folder alike.
+        self.programs["lambda"] = fresh("lambda", packages={("AWSSDK.Core", "4.1.1.3"): HASH})
+        self.locks = {**LOCKS, "lambda": {("AWSSDK.Core", "4.1.1.3"): HASH}}
+        self.licences.pop("amazon.lambda.core.txt")
+        self.refused("lambda lacks Amazon.Lambda.Core")
 
     def test_the_known_roots_are_those_of_azure(self):
         self.assertEqual(set(look.ROOTS), {"DigiCert Global Root G2", "Microsoft RSA Root Certificate Authority 2017"})
@@ -596,16 +613,16 @@ class Base(unittest.TestCase):
 
 class Contents(unittest.TestCase):
     def setUp(self):
-        self.names = [f"pkg:deb/ubuntu/{one.replace('+', '%2B')}@1?arch=amd64" for one in look.BASE_PACKAGES] + ["pkg:deb/ubuntu/openssl@3?arch=amd64", "pkg:nuget/AWSSDK.Core@4.1.1.3", "pkg:nuget/Npgsql@10.0.3", "pkg:nuget/Microsoft.NETCore.App.Runtime.linux-x64@10.0.15"]
+        self.names = [f"pkg:deb/ubuntu/{one.replace('+', '%2B')}@1?arch=amd64" for one in look.BASE_PACKAGES] + ["pkg:deb/ubuntu/openssl@3?arch=amd64", "pkg:nuget/Amazon.Lambda.Core@3.4.0", "pkg:nuget/AWSSDK.Core@4.1.1.3", "pkg:nuget/Npgsql@10.0.3", "pkg:nuget/Microsoft.NETCore.App.Runtime.linux-x64@10.0.15"]
 
     def check(self):
         return look.check_contents({"spdxVersion": "SPDX-2.3", "packages": [{"externalRefs": [{"referenceType": "purl", "referenceLocator": one}]} for one in self.names] + [{"name": "without"}]}, LOCKS)
 
     def test_right(self):
-        self.assertEqual(self.check(), (len(look.BASE_PACKAGES) + 1, 3))
+        self.assertEqual(self.check(), (len(look.BASE_PACKAGES) + 1, 4))
 
     def test_what_is_missing(self):
-        for number in [*range(len(look.BASE_PACKAGES)), len(look.BASE_PACKAGES) + 1, len(look.BASE_PACKAGES) + 2]:
+        for number in [*range(len(look.BASE_PACKAGES)), len(look.BASE_PACKAGES) + 1, len(look.BASE_PACKAGES) + 2, len(look.BASE_PACKAGES) + 3]:
             with self.subTest(self.names[number]):
                 taken = self.names.pop(number)
                 with self.assertRaisesRegex(look.Refused, "does not name"):

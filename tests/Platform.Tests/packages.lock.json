@@ -161,6 +161,7 @@
           "AWSSDK.Core": "[4.1.1.3, )",
           "AWSSDK.DynamoDBv2": "[4.1.0.4, )",
           "AWSSDK.SimpleSystemsManagement": "[4.1.2.1, )",
+          "Amazon.Lambda.Core": "[3.4.0, )",
           "Platform.Core": "[1.0.0, )"
         }
       },
@@ -169,6 +170,12 @@
         "dependencies": {
           "Platform.Data": "[1.0.0, )"
         }
+      },
+      "Amazon.Lambda.Core": {
+        "type": "CentralTransitive",
+        "requested": "[3.4.0, )",
+        "resolved": "3.4.0",
+        "contentHash": "6fJGF73aKUBgENi1UIdS93LuYeEHUCHZEJh0QBAlCavUV5XQzA5kWqawAYAKNz4AAyIrLQeUg2bmD9T/g6mXVg=="
       },
       "AWSSDK.Core": {
         "type": "CentralTransitive",
