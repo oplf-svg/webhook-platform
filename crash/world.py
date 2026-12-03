@@ -263,7 +263,7 @@ class World:
 
     # What runs
 
-    def _start(self, name, kind, words, faults, port=None, line=None):
+    def _start(self, name, kind, words, faults, port=None, line=None, more=None):
         dll = self.build / kind / f"Platform.{kind.capitalize()}.dll"
         environment = {key: value for key, value in os.environ.items() if not key.startswith("PLATFORM_") or key == "PLATFORM_SQL"}
         environment |= self.settings
@@ -275,6 +275,7 @@ class World:
             "PLATFORM_FAULTS": str(self.faults),
             "DOTNET_gcServer": "0",
         }
+        environment |= more or {}
         if port:
             environment["ASPNETCORE_URLS"] = f"http://127.0.0.1:{port}"
         process = Process(name, ["dotnet", str(dll), *words], environment, self.folder / f"{name}.log")
@@ -284,11 +285,12 @@ class World:
     def worker(self, name="worker", faults=(), line=None):
         return self._start(name, "worker", [], faults, line=line)
 
-    def api(self, name="api", faults=(), port=None, ready=True, line=None):
+    def api(self, name="api", faults=(), port=None, ready=True, line=None, inside=False):
+        """The API. With inside=True it also runs the worker, in the same process (PLATFORM_WORKER=inside)."""
         port = port or free_port()
         if port not in self.ports:
             self.ports.append(port)
-        process = self._start(name, "api", [], faults, port, line)
+        process = self._start(name, "api", [], faults, port, line, {"PLATFORM_WORKER": "inside"} if inside else None)
         if ready:
             wait_until(f"{name} is ready", lambda: self.is_ready(port) or not process.alive)
             assert process.alive, process.log.read_text(encoding="utf-8")

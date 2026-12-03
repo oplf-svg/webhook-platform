@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <!-- For the worker's loop, which runs in the worker or, with PLATFORM_WORKER=inside, in the API. Both have this framework. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Npgsql" />
     <ProjectReference Include="../Platform.Core/Platform.Core.csproj" />
     <InternalsVisibleTo Include="Platform.Tests" />

@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Npgsql;
 using Platform.Core;
 using Platform.Data;
@@ -17,6 +18,9 @@ public static partial class Api
             server.Limits.MaxRequestHeadersTotalSize = 8 * 1024;
             server.Limits.MaxRequestHeaderCount = 40;
             server.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(5);
+            // A body that trickles in holds its memory for long: at least 4 KB a second after the first 5 seconds, so the
+            // largest one is in or cut off after about a minute.
+            server.Limits.MinRequestBodyDataRate = new MinDataRate(bytesPerSecond: 4096, gracePeriod: TimeSpan.FromSeconds(5));
         });
 
         var source = Database.Open(name => builder.Configuration[name], "api");
@@ -33,10 +37,37 @@ public static partial class Api
                 : new LiveFeed(new Live(source), repository, Origins(Setting("PLATFORM_LIVE_ORIGINS")), clock ?? TimeProvider.System)
             : null;
 
+        // With PLATFORM_WORKER=inside the API also makes the effect of the events, so one small container is enough. The worker
+        // has its own pool, under its own name, and the same settings as the worker on its own.
+        var inside = builder.Configuration["PLATFORM_WORKER"] switch
+        {
+            null or "" => false,
+            "inside" => true,
+            _ => throw new InvalidOperationException("PLATFORM_WORKER has to be \"inside\" or not set."),
+        };
+        Inbox? work = null;
+        if (inside)
+        {
+            var settings = WorkerSettings.Read(builder.Configuration);
+            // Its own pool. Each loop holds one connection at a time, so it needs no more than one for each and one to spare;
+            // Maximum Pool Size of PLATFORM_DATABASE is then the API's alone.
+            var most = (int)Math.Min(settings.Loops + 1L, 100);
+            var pool = Database.Open(name => name == "PLATFORM_DATABASE" && builder.Configuration[name] is { Length: > 0 } connection
+                ? Smaller(new NpgsqlConnectionStringBuilder(connection), most)
+                : builder.Configuration[name], "worker");
+            work = new Inbox(pool);
+            builder.Services.AddHostedService(services => new EventWorker(pool, work, new Ledger(), settings, services.GetRequiredService<ILogger<EventWorker>>()));
+        }
+
+        // Asked to stop, the server ends first and takes nothing new; then the worker finishes its events. Both together in
+        // this time, which is shorter than the 30 seconds that platforms wait before they kill.
+        builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = StopTime);
+
         var app = builder.Build();
         // Made now, so that a setting, a feed or a statement that is missing stops the start and not the first event.
         var inbox = app.Services.GetRequiredService<Inbox>();
         inbox.ReadyToStore();
+        work?.ReadyToWork();
         var receiver = app.Services.GetRequiredService<Receiver>();
         app.MapPost("/hooks/{feed}", receiver.ReceiveAsync);
         if (live is not null)
@@ -73,6 +104,24 @@ public static partial class Api
         string Setting(string name) =>
             builder.Configuration[name] is { Length: > 0 } value ? value : throw new InvalidOperationException($"{name} is not set.");
     }
+
+    static string Smaller(NpgsqlConnectionStringBuilder connection, int most)
+    {
+        (connection.MinPoolSize, connection.MaxPoolSize) = (Math.Min(connection.MinPoolSize, most), most);
+        return connection.ConnectionString;
+    }
+
+    /// <summary>How long the API may take to stop, with its worker if it has one.</summary>
+    public static readonly TimeSpan StopTime = TimeSpan.FromSeconds(25);
+
+    /// <summary>
+    /// 0 when it was asked to stop and finished. 1 when its worker broke or could not finish in time: that must not look as if
+    /// all was well, and the platform starts it again.
+    /// </summary>
+    public static int ExitCode(EventWorker? worker) => worker is not null && worker.ExecuteTask is not { IsCompletedSuccessfully: true } ? 1 : 0;
+
+    /// <summary>The worker inside, if there is one. Asked for before the app runs: running ends with the app disposed.</summary>
+    public static EventWorker? Worker(WebApplication app) => app.Services.GetServices<IHostedService>().OfType<EventWorker>().SingleOrDefault();
 
     [LoggerMessage(LogLevel.Error, "not ready")]
     static partial void NotReady(ILogger log, Exception problem);

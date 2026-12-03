@@ -1,7 +1,7 @@
 using System.Globalization;
 using Microsoft.Extensions.Configuration;
 
-namespace Platform.Worker;
+namespace Platform.Data;
 
 public sealed record WorkerSettings
 {

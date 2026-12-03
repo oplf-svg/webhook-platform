@@ -2,7 +2,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Platform.Data;
-using Platform.Worker;
 using Xunit;
 
 namespace Platform.Tests;

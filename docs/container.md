@@ -19,17 +19,17 @@ refuses an image whose `lambda/` lacks it.
 
 The entry point is always `/usr/bin/dotnet`. What comes after it says which program runs.
 
-| | API | Worker | Migration | Roles (Azure only) |
-|---|---|---|---|---|
-| Words | `/app/api/Platform.Api.dll`, also when there are none | `/app/worker/Platform.Worker.dll` | the same, and `migrate` | the same, and `roles` |
-| Copies | as many as you like | as many as you like | one. A second one waits 2 seconds for the lock, fails and changes nothing | one at a time. Run it before the first migration and after each one that brings a table |
-| Port | 8080, HTTP without TLS. Something has to stand in front of it | none | none | none |
-| Alive | `GET /health/live` answers 200 and asks nobody | it runs | its exit code | its exit code |
-| Ready | `GET /health/ready` answers 200, or 503 without the database, the tables or a right. 503 does not mean "start me again" | | | |
-| Asked to stop (SIGTERM) | It takes nothing new and finishes what it has, in at most 30 seconds | It finishes its events and takes no other one, in at most 15 seconds | It does not react and has to be killed. Everything is one transaction, so nothing is half done | It does not react. Started again, it does all again, and the app's rights are one transaction |
-| Exit code 0 | It was asked to stop | It was asked to stop and has finished | Done, or there was nothing to do | Done. Any other code: it broke |
-| Exit code 1 | | One of its loops broke, for example because there are no tables, or it did not finish in time | | |
-| Exit code 2 | | It does not know the words | It does not know the words | It does not know the words |
+| | API | API with the worker inside | Worker | Migration | Roles (Azure only) |
+|---|---|---|---|---|---|
+| Words | `/app/api/Platform.Api.dll`, also when there are none | the same, with `PLATFORM_WORKER=inside` | `/app/worker/Platform.Worker.dll` | the same, and `migrate` | the same, and `roles` |
+| Copies | as many as you like | as many as you like, also beside APIs and workers apart | as many as you like | one. A second one waits 2 seconds for the lock, fails and changes nothing | one at a time. Run it before the first migration and after each one that brings a table |
+| Port | 8080, HTTP without TLS. Something has to stand in front of it | as the API | none | none | none |
+| Alive | `GET /health/live` answers 200 and asks nobody | as the API | it runs | its exit code | its exit code |
+| Ready | `GET /health/ready` answers 200, or 503 without the database, the tables or a right. 503 does not mean "start me again" | as the API | | | |
+| Asked to stop (SIGTERM) | It takes nothing new and finishes what it has, in at most 25 seconds | First the API as on the left, then the worker finishes the events it holds and claims no other, both together in at most 25 seconds. What came in last may wait for the next copy | It finishes its events and takes no other one, in at most 15 seconds | It does not react and has to be killed. Everything is one transaction, so nothing is half done | It does not react. Started again, it does all again, and the app's rights are one transaction |
+| Exit code 0 | It was asked to stop | It was asked to stop and both have finished | It was asked to stop and has finished | Done, or there was nothing to do | Done. Any other code: it broke |
+| Exit code 1 | | One of the worker's loops broke, for example because there are no tables, and the API stopped with it; or the worker did not finish in time | One of its loops broke, for example because there are no tables, or it did not finish in time | | |
+| Exit code 2 | | | It does not know the words | It does not know the words | It does not know the words |
 
 `roles` is for Azure Database for PostgreSQL that takes Microsoft Entra tokens only. Two parts, each signed in with a token of its
 own identity, as with `entra` below:
@@ -64,7 +64,8 @@ Anything else that is wrong stops the start too, with the message of what could 
 | `PLATFORM_DATABASE_IDENTITY` | all, with `entra` | The client id (a GUID) of the identity whose token is fetched |
 | `IDENTITY_ENDPOINT`, `IDENTITY_HEADER` | all, with `entra` | Set by Azure Container Apps: where on the same machine a token is fetched, and the header that proves the program may. The address has to be on this machine |
 | `PLATFORM_FEEDS` | API | The path of the file with the feeds. It is read once, so other feeds need a new start |
-| `PLATFORM_LOOPS`, `PLATFORM_LEASE_MS`, `PLATFORM_PAUSE_MS`, `PLATFORM_MAX_ATTEMPTS`, `PLATFORM_FIRST_DELAY_MS`, `PLATFORM_TROUBLE_DELAY_MS` | Worker | Whole numbers above 0. Without them 4, 30000, 250, 5, 1000 and 5000 |
+| `PLATFORM_WORKER` | API | `inside`: the API also runs the worker, in the same process, with a pool of its own under the name `worker`. Not set or empty: the API alone. Any other word stops the start. The worker's pool then holds at most `PLATFORM_LOOPS` + 1 connections, and `Maximum Pool Size` is the API's alone |
+| `PLATFORM_LOOPS`, `PLATFORM_LEASE_MS`, `PLATFORM_PAUSE_MS`, `PLATFORM_MAX_ATTEMPTS`, `PLATFORM_FIRST_DELAY_MS`, `PLATFORM_TROUBLE_DELAY_MS` | Worker, and the API with `PLATFORM_WORKER=inside` | Whole numbers above 0. Without them 4, 30000, 250, 5, 1000 and 5000 |
 
 ## The box
 
@@ -111,7 +112,13 @@ image by the fingerprint of the file that was looked into; what ties it to the i
 - It is only for `linux/amd64`.
 - Signing in with an identity works only with Azure Database for PostgreSQL, through Azure Container Apps' address for tokens.
 - The API stops listening as soon as it is asked to stop. Whoever sends it requests has to know that first.
-- If the database refuses the sign-in, the API answers 500 and the worker ends with 1.
+- If the database refuses the sign-in, the API answers 500 and the worker ends with 1. With `PLATFORM_WORKER=inside` the whole
+  process ends with 1.
+- A body has to come at 4 KB a second after its first 5 seconds, or the request is cut off.
+- With `PLATFORM_WORKER=inside`, a worker that breaks takes the API with it. Until the platform has started it again, requests get
+  no answer, and GitHub does not send a delivery again by itself. And the two share one processor: a flood of forged requests
+  that takes all of it slows the worker too, and a transaction of the worker that then sits for more than 5 seconds counts as
+  an attempt of its event. The stack's stop by alarm is what ends such a flood.
 - A misspelt setting is passed over without a word, and the normal value counts.
 - There are no numbers to read (`/metrics`).
 - It has run nowhere but on GitHub's machines.
