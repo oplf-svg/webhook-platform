@@ -9,7 +9,7 @@ namespace Platform.Google;
 /// The receiver's settings, from Cloud Run's environment. Nothing in them may name another cloud: the page that may read /live.json
 /// is the Firebase site, and the store and the secret are in this project (the owner's rule).
 /// </summary>
-public sealed partial record Settings(string Project, string Feed, string SecretName, string Repository, IReadOnlySet<string> Origins, int Port, string? Emulator)
+public sealed partial record Settings(string Project, string Feed, string SecretName, string Repository, IReadOnlySet<string> Origins, int Port)
 {
     /// <summary>
     /// What the receiver needs of them. One reading of the store is given to everybody for ten seconds: Cloud Run takes as many
@@ -36,20 +36,13 @@ public sealed partial record Settings(string Project, string Feed, string Secret
         if (!PortForm().IsMatch(port) || int.Parse(port, CultureInfo.InvariantCulture) is < 1 or > 65535)
             throw new InvalidOperationException("PORT has to be a port, 1 to 65535.");
 
-        // Only for the tests: Firestore's emulator on this machine, which takes no token. Anywhere else it would be a store that
-        // nobody checks, so any other address stops the start.
-        var emulator = setting("FIRESTORE_EMULATOR_HOST") is { Length: > 0 } host ? host : null;
-        if (emulator is not null && !EmulatorForm().IsMatch(emulator))
-            throw new InvalidOperationException("FIRESTORE_EMULATOR_HOST has to be 127.0.0.1:port, only for the tests.");
-
         return new Settings(
             Checked(setting, "PLATFORM_GOOGLE_PROJECT", ProjectForm(), "a Google Cloud project's id"),
             feed,
             Checked(setting, "PLATFORM_GITHUB_SECRET_NAME", SecretForm(), "a secret's name in Secret Manager"),
             Checked(setting, "PLATFORM_LIVE_REPOSITORY", RepositoryForm(), "owner/name, as GitHub writes it"),
             origins.ToHashSet(StringComparer.Ordinal),
-            int.Parse(port, CultureInfo.InvariantCulture),
-            emulator);
+            int.Parse(port, CultureInfo.InvariantCulture));
     }
 
     static string Checked(Func<string, string?> setting, string name, Regex form, string what) =>
@@ -72,7 +65,4 @@ public sealed partial record Settings(string Project, string Feed, string Secret
 
     [GeneratedRegex(@"^[0-9]{1,5}\z")]
     private static partial Regex PortForm();
-
-    [GeneratedRegex(@"^127\.0\.0\.1:[0-9]{1,5}\z")]
-    private static partial Regex EmulatorForm();
 }

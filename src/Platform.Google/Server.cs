@@ -59,9 +59,12 @@ public static class Server
 
         var response = context.Response;
         response.StatusCode = answer.Status;
-        // "connection: close" among them makes Kestrel close the connection after the answer.
+        // "connection: close" among them makes Kestrel close the connection after the answer. So does a body that was longer than may
+        // come, whatever the answer: the rest of it is not read.
         foreach (var (name, value) in answer.Headers)
             response.Headers[name] = value;
+        if (request.Body.Length > Limits.BodyBytes)
+            response.Headers.Connection = "close";
 
         response.ContentLength = answer.Body.Length;
         await response.Body.WriteAsync(answer.Body, context.RequestAborted);

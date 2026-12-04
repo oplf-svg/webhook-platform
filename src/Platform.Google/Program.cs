@@ -18,14 +18,13 @@ catch (InvalidOperationException problem)
 
 // Short, so that a store that does not answer becomes 503 well within the ten seconds that GitHub waits. Nothing follows a redirect.
 using var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5) }) { Timeout = TimeSpan.FromSeconds(3) };
-using var metadata = new MetadataTokens(http, TimeProvider.System);
-ITokens tokens = settings.Emulator is null ? metadata : new EmulatorTokens();
-var api = settings.Emulator is null ? Firestore.Google : new Uri($"http://{settings.Emulator}/v1/");
+// Google's own addresses only: there is no setting that could send a delivery or the token anywhere else.
+using var tokens = new MetadataTokens(http, TimeProvider.System);
 
 var app = Server.Build(settings, async () =>
 {
     var secret = Feeds.ReadGitHubSecret(await SecretManager.ReadAsync(http, tokens, settings.Project, settings.SecretName, CancellationToken.None));
-    return new Receiver(settings.Place, secret, new Firestore(http, api, settings.Project, tokens), TimeProvider.System, Console.Out);
+    return new Receiver(settings.Place, secret, new Firestore(http, Firestore.Google, settings.Project, tokens), TimeProvider.System, Console.Out);
 });
 await app.RunAsync();
 return 0;

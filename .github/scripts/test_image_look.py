@@ -190,6 +190,11 @@ class Looked(unittest.TestCase):
         self.programs["google"]["Platform.Lambda.dll"] = text() + STAMP
         self.refused("google holds what it must not need")
         self.programs["google"] = fresh("google")
+        for name in ("Amazon.Lambda.Core.dll", "AWSSDK.DynamoDBv2.dll", "more/Platform.Core.dll", "Platform.Google"):
+            with self.subTest(name=name):
+                self.programs["google"][name] = text() + STAMP
+                self.refused(f"google holds files that it must not: ['app/google/{name}']")
+                self.programs["google"] = fresh("google")
         self.programs["lambda"]["Platform.Google.dll"] = text() + STAMP
         self.refused("lambda holds what it must not need")
 
@@ -517,7 +522,8 @@ class Looked(unittest.TestCase):
                 with self.subTest(part=part, name=name):
                     right = dict(self.programs[part])
                     self.programs[part][name] = b"x"
-                    self.refused(f"app/{part}/{name} is of a kind that nobody looks into")
+                    # A part with a list of its files refuses any other file before its kind is looked at.
+                    self.refused(f"{part} holds files that it must not" if part in look.ONLY else f"app/{part}/{name} is of a kind that nobody looks into")
                     self.programs[part] = right
 
     def test_what_was_found_is_not_printed(self):

@@ -27,6 +27,9 @@ public sealed class Receiver(Place settings, byte[] secret, IStore store, TimePr
     readonly byte[] _nobody = RandomNumberGenerator.GetBytes(64);
     readonly Lock _lock = new();
     readonly Dictionary<string, (int Count, long? Last)> _refused = new(StringComparer.Ordinal);
+    const int Remembered = 4096;
+    readonly HashSet<string> _known = new(StringComparer.Ordinal);
+    readonly Queue<string> _order = new();
     Task<Snapshot>? _current;
 
     public async Task<Answer> AnswerAsync(Request request, CancellationToken cancel)
@@ -62,10 +65,13 @@ public sealed class Receiver(Place settings, byte[] secret, IStore store, TimePr
             arrival = new Arrival(Convert.ToHexStringLower(SHA256.HashData(request.Body)), now, null, problem.Message);
         }
 
+        // A body that this copy has kept or found already is not asked for again: the store keeps deliveries for good, and a signed
+        // body that somebody sends again and again would otherwise cost a read each time.
         Taken taken;
         try
         {
-            taken = await store.TakeAsync(arrival, cancel);
+            taken = Known(arrival.Fingerprint) ? Taken.Already : await store.TakeAsync(arrival, cancel);
+            Remember(arrival.Fingerprint);
         }
         catch (Exception problem) when (problem is not OperationCanceledException || !cancel.IsCancellationRequested)
         {
@@ -131,6 +137,25 @@ public sealed class Receiver(Place settings, byte[] secret, IStore store, TimePr
         {
             // Any reason, also a time that ran out in the cloud's client: nobody cancels this reading.
             return new Snapshot(null, clock.GetTimestamp(), problem.GetType().Name);
+        }
+    }
+
+    bool Known(string fingerprint)
+    {
+        lock (_lock)
+            return _known.Contains(fingerprint);
+    }
+
+    /// <summary>The last <see cref="Remembered"/> bodies that the store holds, oldest out first.</summary>
+    void Remember(string fingerprint)
+    {
+        lock (_lock)
+        {
+            if (!_known.Add(fingerprint))
+                return;
+            _order.Enqueue(fingerprint);
+            if (_order.Count > Remembered)
+                _known.Remove(_order.Dequeue());
         }
     }
 

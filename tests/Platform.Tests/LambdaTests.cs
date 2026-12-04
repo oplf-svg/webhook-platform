@@ -26,6 +26,8 @@ sealed class MemoryStore : IStore
 
     public int Reads { get; private set; }
 
+    public int Takes { get; private set; }
+
     /// <summary>What reading throws, if it does: as a time that runs out in AWS's library does.</summary>
     public Exception? Throws { get; set; }
 
@@ -33,6 +35,7 @@ sealed class MemoryStore : IStore
     {
         lock (_lock)
         {
+            Takes++;
             if (Broken)
                 throw new IOException("broken");
             if (!_deliveries.Add(arrival.Fingerprint))
@@ -96,6 +99,15 @@ public abstract class StoreContract
         Assert.Equal(Taken.Already, await store.TakeAsync(Of(Over()), CancellationToken.None));
         var run = Assert.Single(await store.NewestAsync("oplf-svg/cloud-labs", CancellationToken.None));
         Assert.Equal(("completed", "success"), (run.Status, run.Conclusion));
+    }
+
+    [Fact]
+    public async Task The_same_body_many_times_at_once_is_kept_and_counted_once()
+    {
+        var store = await MakeAsync();
+        var taken = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => store.TakeAsync(Of(Over()), CancellationToken.None))));
+        Assert.Equal(1, taken.Count(one => one == Taken.New));
+        Assert.Equal(1, await SeenAsync(store, "oplf-svg/cloud-labs", 7));
     }
 
     [Fact]

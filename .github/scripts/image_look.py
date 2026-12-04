@@ -33,6 +33,8 @@ WITHOUT = {"lambda": {"Platform.Data.dll", "Npgsql.dll", "Platform.Google.dll"},
 # The receiver for Google speaks to Google over HTTP with .NET's own client: it brings no package at all, of Google's or anybody's.
 # A package there would be code from outside that the tests of the store never chose.
 PACKAGELESS = {"google"}
+# And it holds exactly these files, so that nothing comes along unnamed, even a file that no deps.json names.
+ONLY = {"google": {f"{name}{end}" for name in ("Platform.Google", "Platform.Receiving", "Platform.Core") for end in (".dll", ".pdb")} | {"Platform.Google.deps.json", "Platform.Google.runtimeconfig.json"}}
 # What Lambda's managed .NET loads from the function's own folder, by its deps.json, before it ever calls the handler: its own
 # program needs Amazon.Lambda.Core and takes it only from there. Without it every start ends at once and every call is
 # answered with 502, so an image without it must not be published.
@@ -289,6 +291,9 @@ def check_programs(files, locks, commit):
         deps = json.loads(files[f"app/{part}/{name}.deps.json"])
         inside = {tuple(key.split("/")): value["sha512"] for key, value in deps["libraries"].items() if value["type"] != "project"}
         need(inside == locks[part], f"The packages of {part} are not the locked ones: {sorted(inside)}.")
+        if part in ONLY:
+            other = sorted(path for path in files if path.startswith(f"app/{part}/") and path.removeprefix(f"app/{part}/") not in ONLY[part])
+            need(not other, f"{part} holds files that it must not: {other}.")
         for package in LOADED.get(part, ()):
             named = {pathlib.PurePosixPath(asset).name for target in deps.get("targets", {}).values() for key, library in target.items() if key.split("/")[0] == package for asset in library.get("runtime", {})}
             need(f"{package}.dll" in named and f"app/{part}/{package}.dll" in files, f"{part} lacks {package}, which Lambda's runtime loads from it.")

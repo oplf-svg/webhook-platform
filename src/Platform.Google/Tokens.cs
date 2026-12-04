@@ -19,9 +19,12 @@ public sealed class MetadataTokens(HttpClient http, TimeProvider clock) : IToken
     static readonly Uri Address = new("http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token");
     static readonly TimeSpan Early = TimeSpan.FromMinutes(5);
     readonly SemaphoreSlim _one = new(1, 1);
-    (string Token, DateTimeOffset Until)? _kept;
+    // One object, so that it is read whole or not at all.
+    Kept? _kept;
 
     public void Dispose() => _one.Dispose();
+
+    sealed record Kept(string Token, DateTimeOffset Until);
 
     public async Task<AuthenticationHeaderValue> HeaderAsync(CancellationToken cancel)
     {
@@ -39,7 +42,7 @@ public sealed class MetadataTokens(HttpClient http, TimeProvider clock) : IToken
             using var document = JsonDocument.Parse(await answer.Content.ReadAsStreamAsync(cancel));
             var token = document.RootElement.GetProperty("access_token").GetString() is { Length: > 0 } given ? given : throw new InvalidDataException("no token");
             var seconds = document.RootElement.GetProperty("expires_in").GetInt32();
-            _kept = (token, clock.GetUtcNow().AddSeconds(seconds) - Early);
+            _kept = new Kept(token, clock.GetUtcNow().AddSeconds(seconds) - Early);
             return new AuthenticationHeaderValue("Bearer", token);
         }
         finally
@@ -47,10 +50,4 @@ public sealed class MetadataTokens(HttpClient http, TimeProvider clock) : IToken
             _one.Release();
         }
     }
-}
-
-/// <summary>Firestore's emulator in the tests takes "owner", which passes by every rule. Only allowed for 127.0.0.1 (<see cref="Settings"/>).</summary>
-public sealed class EmulatorTokens : ITokens
-{
-    public Task<AuthenticationHeaderValue> HeaderAsync(CancellationToken cancel) => Task.FromResult(new AuthenticationHeaderValue("Bearer", "owner"));
 }

@@ -382,14 +382,12 @@ class Container(unittest.TestCase):
 
     def test_11c_the_receiver_for_google(self):
         # A setting that is missing or wrong stops the start with 2, and says which, never its value.
-        for settings, name in (({}, "PLATFORM_GITHUB_FEED"), (ON_GOOGLE | {"PLATFORM_LIVE_ORIGINS": "https://d1uid3ba1puocj.cloudfront.net"}, "PLATFORM_LIVE_ORIGINS"),
-                               (ON_GOOGLE | {"FIRESTORE_EMULATOR_HOST": "firestore.example:8080"}, "FIRESTORE_EMULATOR_HOST")):
+        for settings, name in (({}, "PLATFORM_GITHUB_FEED"), (ON_GOOGLE | {"PLATFORM_LIVE_ORIGINS": "https://d1uid3ba1puocj.cloudfront.net"}, "PLATFORM_LIVE_ORIGINS")):
             with self.subTest(name=name):
                 box = Box(GOOGLE, settings=settings)
                 self.assertEqual(box.code(), 2, box.said())
                 self.assertIn(name, box.said())
                 self.assertNotIn("cloudfront", box.said())
-                self.assertNotIn("firestore.example", box.said())
         # Without its secret it takes nothing, and the page gets what it gets when nothing could be read.
         box = Box(GOOGLE, settings=ON_GOOGLE, port=free_port())
         wait_until("the receiver answers", lambda: box.ask("GET", "/live.json") is not None or not box.running())

@@ -31,6 +31,12 @@ public sealed class FirestoreStoreTests : StoreContract
     protected override async Task<int> SeenAsync(IStore store, string repository, long id) => await GoogleStores.SeenAsync((Firestore)store, repository, id);
 }
 
+/// <summary>Firestore's emulator takes "owner", which passes by every rule. Only in the tests: the program has no way to it.</summary>
+sealed class EmulatorTokens : ITokens
+{
+    public Task<AuthenticationHeaderValue> HeaderAsync(CancellationToken cancel) => Task.FromResult(new AuthenticationHeaderValue("Bearer", "owner"));
+}
+
 static class GoogleStores
 {
     public static string Emulator => Environment.GetEnvironmentVariable("PLATFORM_TEST_FIRESTORE") is { Length: > 0 } address
@@ -408,12 +414,20 @@ public sealed class GoogleTests : IAsyncLifetime
     [InlineData("PLATFORM_LIVE_ORIGINS", "https://showcase-site.web.app/", "PLATFORM_LIVE_ORIGINS has to be")]
     [InlineData("PLATFORM_LIVE_ORIGINS", "https://web.app.evil.example", "PLATFORM_LIVE_ORIGINS has to be")]
     [InlineData("PORT", "0", "PORT has to be")]
-    [InlineData("FIRESTORE_EMULATOR_HOST", "firestore.example:8080", "FIRESTORE_EMULATOR_HOST has to be")]
-    [InlineData("FIRESTORE_EMULATOR_HOST", "10.0.0.1:8080", "FIRESTORE_EMULATOR_HOST has to be")]
     public void Settings_in_another_form_stop_the_start(string name, string? value, string said)
     {
         string? Changed(string asked) => asked == name ? value : Setting(asked);
         Assert.Contains(said, Assert.Throws<InvalidOperationException>(() => Settings.Read(Changed)).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_body_sent_again_and_again_reaches_the_store_once()
+    {
+        var body = Bytes(GitHubEvents.Run(id: 7));
+        Assert.Equal(202, (await SendAsync(Delivery(body))).Status);
+        foreach (var _ in Enumerable.Range(0, 20))
+            Assert.Equal(200, (await SendAsync(Delivery(body))).Status);
+        Assert.Equal(1, _store.Takes);
     }
 
     [Fact]
