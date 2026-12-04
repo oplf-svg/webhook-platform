@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The receiver of GitHub's deliveries and the page's newest runs, as AWS Lambda and Google's Cloud Run run it: no package, and
+       nothing of any cloud. Each cloud brings its own store and its own way in. A test reads what it refers to. -->
+  <ItemGroup>
+    <ProjectReference Include="../Platform.Core/Platform.Core.csproj" />
+    <InternalsVisibleTo Include="Platform.Tests" />
+  </ItemGroup>
+</Project>

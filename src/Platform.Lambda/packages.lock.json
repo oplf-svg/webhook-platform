@@ -48,6 +48,12 @@
       },
       "platform.core": {
         "type": "Project"
+      },
+      "platform.receiving": {
+        "type": "Project",
+        "dependencies": {
+          "Platform.Core": "[1.0.0, )"
+        }
       }
     }
   }

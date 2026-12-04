@@ -17,6 +17,15 @@ The folder holds `Amazon.Lambda.Core.dll`, named in its deps.json, although our 
 loads it from the function's folder before it calls the handler, and without it every start ends at once. The image's look
 refuses an image whose `lambda/` lacks it.
 
+`/app/google/` holds the receiver for Google's Cloud Run (see [the contract for GitHub](contract-github.md)): started with
+`/app/google/Platform.Google.dll` after the entry point, as Cloud Run starts it. It listens on Cloud Run's `PORT`, 8080 without it.
+Its settings are `PLATFORM_GOOGLE_PROJECT`, `PLATFORM_GITHUB_FEED`, `PLATFORM_GITHUB_SECRET_NAME` (a secret in Secret Manager of that
+project, whose newest version is read), `PLATFORM_LIVE_REPOSITORY` and `PLATFORM_LIVE_ORIGINS`; `FIRESTORE_EMULATOR_HOST` only in the
+tests, and only `127.0.0.1:port`. A setting that is missing or wrong ends the start with 2 and its name, never its value. Its log is
+one JSON object a line, `{"severity": …, "message": …}`, as Cloud Run reads it. Asked to stop, it answers what has begun, in at most
+8 seconds of Cloud Run's 10, and ends with 0. The folder holds ours alone: no package comes with it. Firestore needs one composite
+index on the collection `runs`: `shown_repository` ascending, `shown_key` descending.
+
 The entry point is always `/usr/bin/dotnet`. What comes after it says which program runs.
 
 | | API | API with the worker inside | Worker | Migration | Roles (Azure only) |

@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Platform.Core;
 using Platform.Lambda;
+using Platform.Receiving;
 using Xunit;
 
 namespace Platform.Tests;
@@ -259,7 +260,7 @@ public sealed class LambdaTests : IDisposable
     readonly StringWriter _log = new();
     readonly Receiver _receiver;
 
-    public LambdaTests() => _receiver = new Receiver(Settings.Read(Setting), Secret, _store, _clock, _log);
+    public LambdaTests() => _receiver = new Receiver(Settings.Read(Setting).Place, Secret, _store, _clock, _log);
 
     public void Dispose() => _log.Dispose();
 
@@ -489,7 +490,7 @@ public sealed class LambdaTests : IDisposable
         Assert.True(named.Success, "docs/container.md names no handler");
         var (assemblyName, typeName, methodName) = (named.Groups[1].Value, named.Groups[2].Value, named.Groups[3].Value);
 
-        var assembly = typeof(Receiver).Assembly;
+        var assembly = typeof(Entry).Assembly;
         Assert.Equal(assemblyName, assembly.GetName().Name);
         var type = assembly.GetType(typeName);
         Assert.NotNull(type);
@@ -514,9 +515,9 @@ public sealed class LambdaTests : IDisposable
     [Fact]
     public void A_request_is_read_as_a_function_URL_sends_it()
     {
-        var plain = Request.Read(Encoding.UTF8.GetBytes("""{"version":"2.0","rawPath":"/hooks/github-cloud-labs","headers":{"X-Hub-Signature-256":"sha256=x","content-type":"application/json"},"requestContext":{"http":{"method":"POST"}},"body":"{\"a\":1}","isBase64Encoded":false}"""));
+        var plain = FunctionUrl.Read(Encoding.UTF8.GetBytes("""{"version":"2.0","rawPath":"/hooks/github-cloud-labs","headers":{"X-Hub-Signature-256":"sha256=x","content-type":"application/json"},"requestContext":{"http":{"method":"POST"}},"body":"{\"a\":1}","isBase64Encoded":false}"""));
         Assert.Equal(("POST", "/hooks/github-cloud-labs", "sha256=x", """{"a":1}"""), (plain.Method, plain.Path, plain.Header("x-hub-signature-256"), Encoding.UTF8.GetString(plain.Body)));
-        var encoded = Request.Read(Encoding.UTF8.GetBytes("""{"rawPath":"/live.json","requestContext":{"http":{"method":"GET"}},"body":"AAEC","isBase64Encoded":true}"""));
+        var encoded = FunctionUrl.Read(Encoding.UTF8.GetBytes("""{"rawPath":"/live.json","requestContext":{"http":{"method":"GET"}},"body":"AAEC","isBase64Encoded":true}"""));
         Assert.Equal(new byte[] { 0, 1, 2 }, encoded.Body);
         Assert.Empty(encoded.Headers);
     }
@@ -573,15 +574,15 @@ public sealed class LambdaTests : IDisposable
     [Fact]
     public void The_receiver_on_AWS_has_nothing_of_another_cloud()
     {
-        var assembly = typeof(Receiver).Assembly;
+        var assembly = typeof(Entry).Assembly;
         // Ours, .NET's, and AWS's libraries for DynamoDB and SSM: nothing else.
-        string[] allowed = ["Platform.Core", "AWSSDK.Core", "AWSSDK.DynamoDBv2", "AWSSDK.SimpleSystemsManagement"];
+        string[] allowed = ["Platform.Core", "Platform.Receiving", "AWSSDK.Core", "AWSSDK.DynamoDBv2", "AWSSDK.SimpleSystemsManagement"];
         Assert.All(assembly.GetReferencedAssemblies(), name => Assert.True(allowed.Contains(name.Name) || name.Name!.StartsWith("System.", StringComparison.Ordinal), name.Name));
-        // Ours, that go to Lambda: the receiver and what it shares with Azure's.
-        foreach (var file in new[] { assembly.Location, typeof(Delivery).Assembly.Location })
+        // Ours, that go to Lambda: the receiver, what it shares with Google's, and what it shares with Azure's.
+        foreach (var file in new[] { assembly.Location, typeof(Receiver).Assembly.Location, typeof(Delivery).Assembly.Location })
         {
             var text = File.ReadAllBytes(file);
-            foreach (var word in new[] { "azure", "windows.net", "ossrdbms", "npgsql", "postgres", "IDENTITY_ENDPOINT" })
+            foreach (var word in new[] { "azure", "windows.net", "ossrdbms", "npgsql", "postgres", "IDENTITY_ENDPOINT", "googleapis", "firestore", "firebase", "web.app" })
             {
                 Assert.Equal(-1, text.AsSpan().IndexOf(Encoding.Unicode.GetBytes(word)));
                 Assert.Equal(-1, text.AsSpan().IndexOf(Encoding.UTF8.GetBytes(word)));

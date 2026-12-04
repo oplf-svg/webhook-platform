@@ -24,7 +24,10 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 WORK = ROOT / "build" / "image-test"
 NAME = f"image-test-{secrets.token_hex(4)}"
 HARD = ["--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--memory", "512m", "--cpus", "1", "--pids-limit", "200"]
-API, WORKER = "/app/api/Platform.Api.dll", "/app/worker/Platform.Worker.dll"
+API, WORKER, GOOGLE = "/app/api/Platform.Api.dll", "/app/worker/Platform.Worker.dll", "/app/google/Platform.Google.dll"
+# The receiver on Cloud Run, as the stack sets it. Here there is no metadata server, so it can never read its secret.
+ON_GOOGLE = {"PLATFORM_GOOGLE_PROJECT": "showcase-live", "PLATFORM_GITHUB_FEED": "github-cloud-labs", "PLATFORM_GITHUB_SECRET_NAME": "github-secret",
+             "PLATFORM_LIVE_REPOSITORY": "oplf-svg/cloud-labs", "PLATFORM_LIVE_ORIGINS": "https://showcase-site.web.app", "PORT": "8080"}
 PASSWORD, SECRET = secrets.token_hex(16), secrets.token_bytes(32)
 DATABASE = f"Host=database;Username=platform;Password={PASSWORD};Database=platform;Maximum Pool Size=8"
 FEEDS = {"feeds": [{"name": "north-web", "shop": "north", "secrets": ["whsec_" + base64.b64encode(SECRET).decode()]}]}
@@ -77,6 +80,7 @@ class Box:
         if port:
             command += ["--publish", f"127.0.0.1:{port}:8080"]
         docker(*command, *own, IMAGE, *words)
+        self.words = words
         Box.all.append(self)
 
     def state(self):
@@ -100,13 +104,13 @@ class Box:
     def signal(self, name):
         docker("kill", "--signal", name, self.name)
 
-    def ask(self, method, path, body=None, headers=None):
+    def ask(self, method, path, body=None, headers=None, whole=False):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
         try:
             connection.request(method, path, body, headers or {})
             answer = connection.getresponse()
-            answer.read()
-            return answer.status
+            text = answer.read()
+            return (answer.status, dict(answer.getheaders()), text) if whole else answer.status
         except OSError:
             return None
         finally:
@@ -364,11 +368,39 @@ class Container(unittest.TestCase):
             self.assertNotIn("placed_at", box.said(), box.name)
             for line in out.splitlines():
                 record = json.loads(line)
+                # The receiver on Cloud Run writes as Cloud Run's log reads it.
+                if GOOGLE in box.words:
+                    self.assertEqual(set(record), {"severity", "message"}, line)
+                    self.assertIn(record["severity"], ("INFO", "WARNING", "ERROR"))
+                    lines += 1
+                    continue
                 self.assertLessEqual({"EventId", "LogLevel", "Category", "Message"}, set(record), line)
                 self.assertIn(record["LogLevel"], ("Trace", "Debug", "Information", "Warning", "Error", "Critical"))
                 lines += 1
         self.assertGreater(lines, 5, "there are no lines, so nothing was checked")
         FACTS["lines of log that were read"] = lines
+
+    def test_11c_the_receiver_for_google(self):
+        # A setting that is missing or wrong stops the start with 2, and says which, never its value.
+        for settings, name in (({}, "PLATFORM_GITHUB_FEED"), (ON_GOOGLE | {"PLATFORM_LIVE_ORIGINS": "https://d1uid3ba1puocj.cloudfront.net"}, "PLATFORM_LIVE_ORIGINS"),
+                               (ON_GOOGLE | {"FIRESTORE_EMULATOR_HOST": "firestore.example:8080"}, "FIRESTORE_EMULATOR_HOST")):
+            with self.subTest(name=name):
+                box = Box(GOOGLE, settings=settings)
+                self.assertEqual(box.code(), 2, box.said())
+                self.assertIn(name, box.said())
+                self.assertNotIn("cloudfront", box.said())
+                self.assertNotIn("firestore.example", box.said())
+        # Without its secret it takes nothing, and the page gets what it gets when nothing could be read.
+        box = Box(GOOGLE, settings=ON_GOOGLE, port=free_port())
+        wait_until("the receiver answers", lambda: box.ask("GET", "/live.json") is not None or not box.running())
+        status, headers, _ = box.ask("GET", "/live.json", headers={"Origin": "https://showcase-site.web.app"}, whole=True)
+        self.assertEqual((status, headers.get("retry-after"), headers.get("cache-control")), (503, "10", "no-store"), box.said())
+        body = json.dumps({"zen": "x"}).encode()
+        self.assertEqual(box.ask("POST", "/hooks/github-cloud-labs", body, {"x-github-delivery": "1", "x-hub-signature-256": "sha256=" + "0" * 64}), 503)
+        self.assertIn('"not ready (', box.said())
+        FACTS["the receiver for Google without its secret"] = status
+        box.signal("TERM")
+        self.assertEqual(box.code(15), 0, box.said())
 
     def test_13_a_leak_would_be_found(self):
         for value in (SECRET, PASSWORD):

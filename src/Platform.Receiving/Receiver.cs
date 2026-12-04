@@ -2,15 +2,23 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Platform.Core;
 
-namespace Platform.Lambda;
+namespace Platform.Receiving;
 
 /// <summary>
-/// The receiver on AWS: GitHub's deliveries for one feed, and /live.json, with the same answers as on Azure
-/// (docs/contract-github.md). There is no worker here: a delivery is checked, kept and applied in the same request.
+/// What a receiver is for: GitHub's deliveries for one feed, the repository whose runs the page shows, the origins of the one site
+/// that may read them in a browser, how long one reading of the store is given to everybody, and the name of the level in a log line
+/// as the cloud's log reads it, in capitals if it wants them. Nothing in it names another cloud (the owner's rule).
 /// </summary>
-public sealed class Receiver(Settings settings, byte[] secret, IStore store, TimeProvider clock, TextWriter log)
+public sealed record Place(string Feed, string Repository, IReadOnlySet<string> Origins, TimeSpan Fresh, string LevelName = "level", bool LevelInCapitals = false);
+
+/// <summary>
+/// The receiver on AWS Lambda and on Google's Cloud Run: GitHub's deliveries for one feed, and /live.json, with the same answers as
+/// on Azure (docs/contract-github.md). There is no worker here: a delivery is checked, kept and applied in the same request. The store
+/// is touched only after GitHub's signature is right.
+/// </summary>
+public sealed class Receiver(Place settings, byte[] secret, IStore store, TimeProvider clock, TextWriter log)
 {
-    static readonly TimeSpan Fresh = TimeSpan.FromSeconds(5);
+    readonly TimeSpan Fresh = settings.Fresh;
     static readonly TimeSpan Failed = TimeSpan.FromSeconds(3);
     static readonly TimeSpan Pause = TimeSpan.FromMinutes(1);
     static readonly JsonSerializerOptions Written = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
@@ -69,7 +77,7 @@ public sealed class Receiver(Settings settings, byte[] secret, IStore store, Tim
         return taken == Taken.New ? Answer.Result(202, "stored") : Answer.Result(200, "already here");
     }
 
-    /// <summary>The newest runs: the same answer for everybody, read at most once in five seconds by this copy of the function.</summary>
+    /// <summary>The newest runs: the same answer for everybody, read at most once in <see cref="Place.Fresh"/> by this copy.</summary>
     async Task<Answer> LiveAsync(Request request)
     {
         var headers = new List<(string, string)> { ("vary", "Origin"), ("x-content-type-options", "nosniff") };
@@ -98,7 +106,7 @@ public sealed class Receiver(Settings settings, byte[] secret, IStore store, Tim
             return NotRead(headers);
         }
 
-        headers.AddRange([("cache-control", "public, max-age=5"), ("content-type", "application/json")]);
+        headers.AddRange([("cache-control", $"public, max-age={(int)Fresh.TotalSeconds}"), ("content-type", "application/json")]);
         return new Answer(200, headers.ToDictionary(header => header.Item1, header => header.Item2, StringComparer.Ordinal), snapshot.Text);
     }
 
@@ -121,7 +129,7 @@ public sealed class Receiver(Settings settings, byte[] secret, IStore store, Tim
         }
         catch (Exception problem)
         {
-            // Any reason, also a time that ran out in AWS's library: nobody cancels this reading.
+            // Any reason, also a time that ran out in the cloud's client: nobody cancels this reading.
             return new Snapshot(null, clock.GetTimestamp(), problem.GetType().Name);
         }
     }
@@ -154,7 +162,7 @@ public sealed class Receiver(Settings settings, byte[] secret, IStore store, Tim
     void Say(string level, string message)
     {
         lock (log)
-            log.WriteLine(JsonSerializer.Serialize(new { level, message }));
+            log.WriteLine(JsonSerializer.Serialize(new Dictionary<string, string> { [settings.LevelName] = settings.LevelInCapitals ? level.ToUpperInvariant() : level, ["message"] = message }));
     }
 
     sealed record Snapshot(byte[]? Text, long At, string? Problem);

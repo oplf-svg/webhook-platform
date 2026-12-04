@@ -23,7 +23,7 @@ LICENCE = b"Apache License" * 20
 STAMP = f"1.0.0+{COMMIT}".encode()
 # Put together at run time, so that a check of these sources does not take the made-up folders for real ones.
 PERSON = "somebody"
-LOCKS = {"api": {("Npgsql", "10.0.3"): HASH}, "worker": {("Npgsql", "10.0.3"): HASH}, "lambda": {("Amazon.Lambda.Core", "3.4.0"): HASH, ("AWSSDK.Core", "4.1.1.3"): HASH}}
+LOCKS = {"api": {("Npgsql", "10.0.3"): HASH}, "worker": {("Npgsql", "10.0.3"): HASH}, "lambda": {("Amazon.Lambda.Core", "3.4.0"): HASH, ("AWSSDK.Core", "4.1.1.3"): HASH}, "google": {}}
 ENV = ["PATH=/usr/bin", "APP_UID=1654", "ASPNETCORE_HTTP_PORTS=8080", "DOTNET_VERSION=10.0.15"]
 
 
@@ -64,21 +64,24 @@ def layer(*members):
 
 def program(name, core=("order.placed",), data=("select pg_advisory_xact_lock",), packages=None, frameworks=("Microsoft.NETCore.App", "Microsoft.AspNetCore.App"), version="10.0.0", stamp=STAMP, database=True):
     libraries = {f"{name}/1.0.0": {"type": "project", "sha512": ""}}
-    libraries |= {f"{package}/{number}": {"type": "package", "sha512": value} for (package, number), value in (packages or {("Npgsql", "10.0.3"): HASH}).items()}
+    libraries |= {f"{package}/{number}": {"type": "package", "sha512": value} for (package, number), value in ({("Npgsql", "10.0.3"): HASH} if packages is None else packages).items()}
     files = {
         f"{name}.dll": text("PLATFORM_DATABASE") + stamp,
         f"{name}.runtimeconfig.json": json.dumps({"runtimeOptions": {"frameworks": [{"name": one, "version": version} for one in frameworks]}}).encode(),
         f"{name}.deps.json": json.dumps({"targets": {".NETCoreApp,Version=v10.0": {key: {"runtime": {f"lib/net10.0/{key.split('/')[0]}.dll": {}}} for key in libraries}}, "libraries": libraries}).encode(),
-        "Platform.Core.dll": text(*core) + stamp, "Platform.Data.dll": text(*data) + stamp, **{f"{package}.dll": text() for package, _ in (packages or {("Npgsql", "10.0.3"): HASH})},
+        "Platform.Core.dll": text(*core) + stamp, "Platform.Data.dll": text(*data) + stamp, **{f"{package}.dll": text() for package, _ in ({("Npgsql", "10.0.3"): HASH} if packages is None else packages)},
         f"{name}.pdb": symbols(stamp), "Platform.Core.pdb": symbols(stamp), "Platform.Data.pdb": symbols(stamp),
     }
     return files if database else {key: value for key, value in files.items() if not key.startswith(("Platform.Data.", "Npgsql."))}
 
 
 def fresh(part, **how):
-    """A program as it has to be: the receiver for AWS on Lambda's .NET, with AWS's package and nothing of the database."""
+    """A program as it has to be: the receiver for AWS on Lambda's .NET, with AWS's package and nothing of the database; the
+    receiver for Google on ASP.NET, with no package and nothing of the database."""
     if part == "lambda":
         how = {"frameworks": ("Microsoft.NETCore.App",), "packages": LOCKS["lambda"], "database": False} | how
+    if part == "google":
+        how = {"packages": {}, "database": False} | how
     return program(look.PROGRAMS[part], **how)
 
 
@@ -153,7 +156,7 @@ class Looked(unittest.TestCase):
     def test_a_right_image_passes(self):
         image, files = self.look()
         # 9 files of each program of PostgreSQL's, 8 of the receiver for AWS, the certificate, LICENSE, NOTICE and three licences.
-        self.assertEqual(len(files), 32)
+        self.assertEqual(len(files), 38)
         self.assertRegex(image.id, "^sha256:[0-9a-f]{64}$")
 
     def test_the_roots_of_azure_s_database_come_with_the_base(self):
@@ -174,6 +177,20 @@ class Looked(unittest.TestCase):
                 self.programs["lambda"] = fresh("lambda", frameworks=frameworks)
                 self.refused("lambda wants another runtime")
         self.programs["lambda"] = fresh("lambda", database=True)
+        self.refused("lambda holds what it must not need")
+
+    def test_the_receiver_for_google_brings_no_package_and_nothing_of_the_database_or_of_aws(self):
+        self.look()
+        for how, words in ((dict(database=True, packages={}), "google holds what it must not need"), (dict(packages={("Newtonsoft.Json", "13.0.3"): HASH}), "The packages of google are not the locked ones"), (dict(packages={("AWSSDK.Core", "4.1.1.3"): HASH}), "google holds what it must not need"),
+                           (dict(frameworks=("Microsoft.NETCore.App",)), "google wants another runtime")):
+            with self.subTest(how=how):
+                self.programs["google"] = fresh("google", **how)
+                self.refused(words)
+        self.programs["google"] = fresh("google")
+        self.programs["google"]["Platform.Lambda.dll"] = text() + STAMP
+        self.refused("google holds what it must not need")
+        self.programs["google"] = fresh("google")
+        self.programs["lambda"]["Platform.Google.dll"] = text() + STAMP
         self.refused("lambda holds what it must not need")
 
     def test_the_receiver_for_aws_holds_what_lambda_s_runtime_loads(self):
@@ -390,6 +407,9 @@ class Looked(unittest.TestCase):
                 # The receiver for AWS has no part of the database, runs on .NET alone, and its package is another.
                 if part == "lambda" and ("data" in how or how.get("frameworks") == ("Microsoft.NETCore.App",)):
                     continue
+                # Nor has the receiver for Google.
+                if part == "google" and "data" in how:
+                    continue
                 if part == "lambda" and "packages" in how:
                     how = {"packages": {("AWSSDK.Core", "4.1.1.3") if key == ("Npgsql", "10.0.3") else key: value for key, value in how["packages"].items()}}
                 with self.subTest(part=part, how=how):
@@ -408,7 +428,7 @@ class Looked(unittest.TestCase):
     def test_a_program_of_another_commit(self):
         other = b"1.0.0+" + b"b" * 40
         for part, name in look.PROGRAMS.items():
-            for dll in (f"{name}.dll", "Platform.Core.dll", *(["Platform.Data.dll"] if part != "lambda" else [])):
+            for dll in (f"{name}.dll", "Platform.Core.dll", *(["Platform.Data.dll"] if part not in ("lambda", "google") else [])):
                 for stamp in (other, b"", STAMP[:-1], COMMIT.encode()):
                     with self.subTest(part=part, dll=dll, stamp=stamp):
                         self.programs[part][dll] = self.programs[part][dll].replace(STAMP, stamp)
@@ -424,7 +444,7 @@ class Looked(unittest.TestCase):
             "a length too much": b"BSJB" + (size + 1).to_bytes(4, "little") + pack, "a length too little": b"BSJB" + (size - 1).to_bytes(4, "little") + pack,
         }
         for part, name in look.PROGRAMS.items():
-            for pdb in (f"{name}.pdb", "Platform.Core.pdb", *(["Platform.Data.pdb"] if part != "lambda" else [])):
+            for pdb in (f"{name}.pdb", "Platform.Core.pdb", *(["Platform.Data.pdb"] if part not in ("lambda", "google") else [])):
                 for what, data in wrong.items():
                     with self.subTest(part=part, pdb=pdb, what=what):
                         self.programs[part][pdb] = data
@@ -478,7 +498,7 @@ class Looked(unittest.TestCase):
 
     def test_private_in_a_package_of_somebody_else(self):
         # Not refused: it is public already.
-        for part in look.PROGRAMS:
+        for part in look.PROGRAMS.keys() - look.PACKAGELESS:
             self.programs[part]["AWSSDK.Core.dll" if part == "lambda" else "Npgsql.dll"] += b"somebody@example.com /home/somebody/x 0f8fad5b-d9cb-469f-a165-70867728950e"
         self.licences["npgsql.txt"] += b" somebody@example.com"
         self.licences["awssdk.core.txt"] += b" somebody@example.com"
@@ -657,16 +677,20 @@ class Locked(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = pathlib.Path(folder.name)
 
-    def read(self, groups):
-        for name in look.PROGRAMS.values():
+    def read(self, groups, google=None):
+        for part, name in look.PROGRAMS.items():
             place = self.root / "src" / name
             place.mkdir(parents=True, exist_ok=True)
-            (place / "packages.lock.json").write_text(json.dumps({"version": 2, "dependencies": groups}))
+            mine = (google or {"net10.0": {"platform.core": {"type": "Project"}}}) if part in look.PACKAGELESS else groups
+            (place / "packages.lock.json").write_text(json.dumps({"version": 2, "dependencies": mine}))
         return look.locked(self.root)
 
     def test_right(self):
-        found = self.read({"net10.0": {"platform.core": {"type": "Project"}, "Npgsql": {"type": "CentralTransitive", "resolved": "10.0.3", "contentHash": HASH[7:]}}})
-        self.assertEqual(found, {part: {("Npgsql", "10.0.3"): HASH} for part in look.PROGRAMS})
+        npgsql = {"net10.0": {"platform.core": {"type": "Project"}, "Npgsql": {"type": "CentralTransitive", "resolved": "10.0.3", "contentHash": HASH[7:]}}}
+        found = self.read(npgsql)
+        self.assertEqual(found, {part: set() if part in look.PACKAGELESS else {("Npgsql", "10.0.3"): HASH} for part in look.PROGRAMS} | {"google": {}})
+        with self.assertRaisesRegex(look.Refused, "The lock file of google names a package"):
+            self.read(npgsql, google=npgsql)
 
     def test_another_framework(self):
         with self.assertRaisesRegex(look.Refused, "another form"):
