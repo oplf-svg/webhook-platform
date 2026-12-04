@@ -24,10 +24,17 @@ TAG = "webhook-platform:new"
 SOURCE = "https://github.com/oplf-svg/webhook-platform"
 FROM = re.compile(r"FROM (mcr\.microsoft\.com)/(dotnet/aspnet):(10\.0\.\d+)-noble-chiseled@(sha256:[0-9a-f]{64})")
 OURS = {"ASPNETCORE_HTTP_PORTS": "8080", "DOTNET_hostBuilder__reloadConfigOnChange": "false", "DOTNET_EnableDiagnostics": "0", "DOTNET_gcServer": "0"}
-PROGRAMS = {"api": "Platform.Api", "worker": "Platform.Worker", "lambda": "Platform.Lambda"}
+PROGRAMS = {"api": "Platform.Api", "worker": "Platform.Worker", "lambda": "Platform.Lambda", "google": "Platform.Google"}
 # What each wants to run on. The receiver for AWS runs on Lambda's own .NET, which has no ASP.NET, and needs nothing of the database.
-FRAMEWORKS = {"api": {"Microsoft.AspNetCore.App"}, "worker": {"Microsoft.AspNetCore.App"}, "lambda": {"Microsoft.NETCore.App"}}
-WITHOUT = {"lambda": {"Platform.Data.dll", "Npgsql.dll"}}
+# The receiver for Google runs in this image on Cloud Run, with ASP.NET.
+FRAMEWORKS = {"api": {"Microsoft.AspNetCore.App"}, "worker": {"Microsoft.AspNetCore.App"}, "lambda": {"Microsoft.NETCore.App"}, "google": {"Microsoft.AspNetCore.App"}}
+# Neither receiver needs anything of the database, nor anything of the other's cloud.
+WITHOUT = {"lambda": {"Platform.Data.dll", "Npgsql.dll", "Platform.Google.dll"}, "google": {"Platform.Data.dll", "Npgsql.dll", "Platform.Lambda.dll", "AWSSDK.Core.dll"}}
+# The receiver for Google speaks to Google over HTTP with .NET's own client: it brings no package at all, of Google's or anybody's.
+# A package there would be code from outside that the tests of the store never chose.
+PACKAGELESS = {"google"}
+# And it holds exactly these files, so that nothing comes along unnamed, even a file that no deps.json names.
+ONLY = {"google": {f"{name}{end}" for name in ("Platform.Google", "Platform.Receiving", "Platform.Core") for end in (".dll", ".pdb")} | {"Platform.Google.deps.json", "Platform.Google.runtimeconfig.json"}}
 # What Lambda's managed .NET loads from the function's own folder, by its deps.json, before it ever calls the handler: its own
 # program needs Amazon.Lambda.Core and takes it only from there. Without it every start ends at once and every call is
 # answered with 502, so an image without it must not be published.
@@ -175,7 +182,8 @@ def check_settings(image, base, commit):
 def check_files(image, base):
     below = base["rootfs"]["diff_ids"]
     need(image.config["rootfs"]["diff_ids"][: len(below)] == below, "The image does not stand on the base that the Dockerfile names.")
-    need(1 <= len(image.layers) - len(below) <= 6, "The image has another number of layers than the Dockerfile makes.")
+    # One for each COPY of the Dockerfile, and one for WORKDIR.
+    need(1 <= len(image.layers) - len(below) <= 7, "The image has another number of layers than the Dockerfile makes.")
     files, names = {}, set()
     for number in range(len(image.layers)):
         layer = image.layer(number)
@@ -283,6 +291,9 @@ def check_programs(files, locks, commit):
         deps = json.loads(files[f"app/{part}/{name}.deps.json"])
         inside = {tuple(key.split("/")): value["sha512"] for key, value in deps["libraries"].items() if value["type"] != "project"}
         need(inside == locks[part], f"The packages of {part} are not the locked ones: {sorted(inside)}.")
+        if part in ONLY:
+            other = sorted(path for path in files if path.startswith(f"app/{part}/") and path.removeprefix(f"app/{part}/") not in ONLY[part])
+            need(not other, f"{part} holds files that it must not: {other}.")
         for package in LOADED.get(part, ()):
             named = {pathlib.PurePosixPath(asset).name for target in deps.get("targets", {}).values() for key, library in target.items() if key.split("/")[0] == package for asset in library.get("runtime", {})}
             need(f"{package}.dll" in named and f"app/{part}/{package}.dll" in files, f"{part} lacks {package}, which Lambda's runtime loads from it.")
@@ -302,7 +313,10 @@ def locked(root=ROOT):
         groups = json.loads((root / "src" / name / "packages.lock.json").read_text(encoding="utf-8"))["dependencies"]
         need(list(groups) == ["net10.0"], f"The lock file of {part} has another form.")
         result[part] = {(package, value["resolved"]): f"sha512-{value['contentHash']}" for package, value in groups["net10.0"].items() if value["type"] != "Project"}
-        need(result[part], f"The lock file of {part} names no package.")
+        if part in PACKAGELESS:
+            need(not result[part], f"The lock file of {part} names a package, and {part} must bring none: {sorted(result[part])}.")
+        else:
+            need(result[part], f"The lock file of {part} names no package.")
     return result
 
 

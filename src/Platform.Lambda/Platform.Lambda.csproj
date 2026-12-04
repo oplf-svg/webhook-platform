@@ -13,7 +13,7 @@
          folder's deps.json, and that program needs Amazon.Lambda.Core before it calls us. Without it every start ends with
          "Could not load file or assembly 'Amazon.Lambda.Core'". image_look.py refuses an image whose lambda/ does not hold it. -->
     <PackageReference Include="Amazon.Lambda.Core" />
-    <ProjectReference Include="../Platform.Core/Platform.Core.csproj" />
+    <ProjectReference Include="../Platform.Receiving/Platform.Receiving.csproj" />
     <InternalsVisibleTo Include="Platform.Tests" />
   </ItemGroup>
 </Project>

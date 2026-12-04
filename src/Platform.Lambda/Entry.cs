@@ -2,6 +2,7 @@ using Amazon.DynamoDBv2;
 using Amazon.SimpleSystemsManagement;
 using Amazon.SimpleSystemsManagement.Model;
 using Platform.Core;
+using Platform.Receiving;
 
 namespace Platform.Lambda;
 
@@ -27,7 +28,7 @@ public sealed class Entry
         Request request;
         try
         {
-            request = Request.Read(buffer.ToArray());
+            request = FunctionUrl.Read(buffer.ToArray());
         }
         catch (Exception problem) when (problem is System.Text.Json.JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {
@@ -86,7 +87,7 @@ public sealed class Entry
         var parameter = await ssm.GetParameterAsync(new GetParameterRequest { Name = settings.SecretParameter, WithDecryption = true });
         var secret = Feeds.ReadGitHubSecret(parameter.Parameter.Value);
         var dynamo = new AmazonDynamoDBClient(new AmazonDynamoDBConfig { RegionEndpoint = region, Timeout = TimeSpan.FromSeconds(3), MaxErrorRetry = 1 });
-        return new Receiver(settings, secret, new Dynamo(dynamo, settings.Table), TimeProvider.System, Console.Out);
+        return new Receiver(settings.Place, secret, new Dynamo(dynamo, settings.Table), TimeProvider.System, Console.Out);
     }
 
     /// <summary>The last try failed a moment ago: not tried again yet.</summary>

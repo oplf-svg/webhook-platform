@@ -104,3 +104,39 @@ an index that only the repository's own runs are in.
 | 11 | The same, also while the function cannot read its settings or secret: then GitHub gets 503 "not stored" |
 
 The store's rules are tested twice, with the same tests: against a store in memory, and against DynamoDB Local.
+
+## The same contract on Google
+
+The receiver on Google (`src/Platform.Google`) holds to this page too. It is a service on Cloud Run, started from the same signed
+image as `/usr/bin/dotnet /app/google/Platform.Google.dll`, with Firestore's default database as its store and the secret in Secret
+Manager, made by the stack in `cloud-labs`. It shares the receiver itself with AWS (`src/Platform.Receiving`): the same answers, the
+same order of news, the same refusals. **Nothing goes from one cloud to the other**: it reaches only Firestore and Secret Manager
+of its own project, signed in as the service account that Cloud Run gives it, by the metadata server on the same machine (no key
+anywhere), and `/live.json` may be read in a browser only on the Firebase site (`PLATFORM_LIVE_ORIGINS` refuses any host but
+`*.web.app` and `*.firebaseapp.com`). It speaks to Google over Google's REST interfaces with .NET's own HTTP client, so it brings
+**no package at all**: tests say that its code refers to nothing but ours, .NET's and ASP.NET's, and names nothing of AWS, of
+Azure or of PostgreSQL; the image's look refuses a `google/` that holds a package.
+
+GitHub's signature is checked before Firestore is touched. A delivery is a document in `deliveries`, named by the SHA-256 of its
+body and made only if it is not there. Its run is a document in `runs`, named by the SHA-256 of the repository and the run's number,
+so that no name GitHub sends can reach another document. Both are written in one commit, which Firestore applies whole or not at
+all, and the run's write holds only if the run is still as it was read; a run that is not newer only gets one more delivery counted.
+When Firestore refuses the commit, the delivery is looked for: if it is there, the body was already here; otherwise the run changed
+in the meantime, and it is read and tried again, up to five times. The page asks for the runs of the repository by one composite
+index of `runs`, which the stack makes: `shown_repository` ascending, then `shown_key` descending. Only the repository's own runs
+have those two fields.
+
+| | On Google |
+|---|---|
+| 1 | The same as on AWS |
+| 2, 3 | The same as on AWS |
+| 4 | The same |
+| 5 | Nothing to kill between a mark and an effect: both are one commit. If the answer of a commit is lost, GitHub's next try of the same body finds it there and gets 200 (a test loses it on purpose) |
+| 6 | The same. A body is at most 256 KiB; of a longer one, no more than one byte more is read |
+| 7 | Firestore is asked at most once in **ten** seconds by each copy, `Cache-Control: public, max-age=10`: each of its reads is paid, so a flood of questions must not become a flood of reads. The stack runs at most one copy |
+| 8 | The same as on AWS |
+| 9, 10 | The same |
+| 11 | The same, also while it cannot read its secret: then GitHub gets 503 "not stored", and it tries again at most once in ten seconds. A wrong setting stops the start with exit code 2, so that the revision never takes a request |
+
+The store's rules are tested with the same tests as on AWS: against Firestore's REST interface as a fake in memory keeps it, here
+and in CI, and against Google's Firestore emulator in CI.

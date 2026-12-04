@@ -19,7 +19,7 @@ import sys
 import tempfile
 import time
 
-from world import ROOT, DynamoLocal, Postgres
+from world import ROOT, DynamoLocal, FirestoreEmulator, Postgres
 
 HERE = pathlib.Path(__file__).resolve().parent
 # SQL that does not even run would fail for a reason that proves nothing: syntax, or something that does not exist.
@@ -71,7 +71,8 @@ def wrong_code():
     receiver, api, worker = "src/Platform.Api/Receiver.cs", "src/Platform.Api/Api.cs", "src/Platform.Data/EventWorker.cs"
     settings, database, ledger = "src/Platform.Data/WorkerSettings.cs", "src/Platform.Data/Database.cs", "src/Platform.Data/Ledger.cs"
     tokens, roles = "src/Platform.Data/EntraTokens.cs", "src/Platform.Data/Roles.cs"
-    aws, dynamo, aws_settings, store = "src/Platform.Lambda/Receiver.cs", "src/Platform.Lambda/Dynamo.cs", "src/Platform.Lambda/Settings.cs", "src/Platform.Lambda/Store.cs"
+    aws, dynamo, aws_settings, store = "src/Platform.Receiving/Receiver.cs", "src/Platform.Lambda/Dynamo.cs", "src/Platform.Lambda/Settings.cs", "src/Platform.Receiving/Store.cs"
+    firestore, google_settings, google_server = "src/Platform.Google/Firestore.cs", "src/Platform.Google/Settings.cs", "src/Platform.Google/Server.cs"
 
     def change(name, what, noticed_by, file, *changes, steps=""):
         return Wrong(name, what, noticed_by, file, changes, steps=steps)
@@ -254,6 +255,31 @@ def wrong_code():
                 "when (Reason(problem, 1) == Failed)\n        {\n            return Taken.Already;\n        }\n        catch (TransactionCanceledException problem) when (Reason(problem, 0) == Failed)")),
         change("aws.handler_renamed", "The handler is renamed, and Lambda no longer finds the one that the stack names", (quick,), "src/Platform.Lambda/Entry.cs", ("public async Task<Stream> HandleAsync(Stream input)", "public async Task<Stream> HandleEventAsync(Stream input)")),
         change("aws.oldest_first", "On DynamoDB the page gets the oldest runs", (quick,), dynamo, ("ScanIndexForward = false,", "ScanIndexForward = true,")),
+        # The receiver on Google.
+        change("google.not_once", "Firestore keeps the same body twice", (quick,), firestore,
+               ('            ["update"] = new JsonObject { ["name"] = $"{_root}/{Deliveries}/{arrival.Fingerprint}", ["fields"] = fields },\n            ["currentDocument"] = new JsonObject { ["exists"] = false },',
+                '            ["update"] = new JsonObject { ["name"] = $"{_root}/{Deliveries}/{arrival.Fingerprint}", ["fields"] = fields },')),
+        change("google.backwards", "On Firestore a run moves back", (quick,), firestore, ("string.CompareOrdinal(rank, Rank.Of(run)) < 0", "!string.Equals(rank, Rank.Of(run), StringComparison.Ordinal)")),
+        change("google.blind_write", "On Firestore a run is written whatever it became since it was read", (quick,), firestore,
+               ('var unchanged = known is null ? new JsonObject { ["exists"] = false } : new JsonObject { ["updateTime"] = known["updateTime"]!.GetValue<string>() };', "var unchanged = new JsonObject();")),
+        change("google.not_counted", "On Firestore a delivery that says something older is not counted", (quick,), firestore, ('["increment"] = new JsonObject { ["integerValue"] = "1" }', '["increment"] = new JsonObject { ["integerValue"] = "0" }')),
+        change("google.seen_lost", "On Firestore a newer delivery writes the whole run, and the count starts again", (quick,), firestore, ('            ["updateMask"] = new JsonObject { ["fieldPaths"] = new JsonArray([.. Fields.Select(field => JsonValue.Create(field))]) },\n', "")),
+        change("google.forks_shown", "On Firestore the runs of a fork's pull request are shown", (quick,), firestore, ("        if (!run.FromFork)\n", "        if (!run.FromFork || run.Id > 0)\n")),
+        change("google.gives_up_on_a_conflict", "When two requests write one run at once, the one that Firestore refused is lost", (quick,), firestore, ("const int Tries = 5;", "const int Tries = 1;")),
+        change("google.refused_is_already", "On Firestore every refused commit counts as a body that was already here", (quick,), firestore,
+               ('        if (await GetAsync($"{_root}/{Deliveries}/{arrival.Fingerprint}", cancel) is not null)\n            return Taken.Already;\n        return null;', "        return Taken.Already;")),
+        change("google.oldest_first", "On Firestore the page gets the oldest runs", (quick,), firestore, ('["direction"] = "DESCENDING"', '["direction"] = "ASCENDING"')),
+        change("google.says_google_s_words", "On Google an error says what Firestore's answer said", (quick,), firestore,
+               ('status is { Length: <= 40 } && status.All(c => c is >= \'A\' and <= \'Z\' or \'_\') ? status : "UNKNOWN"', 'status ?? "UNKNOWN"'),
+               ('            status = error?["status"]?.GetValue<string>();', '            status = error?["message"]?.GetValue<string>() ?? error?["status"]?.GetValue<string>();')),
+        change("google.the_other_cloud", "The receiver on Google lets a site of another cloud read it", (quick,), google_settings,
+               ('                || !(uri.Host.EndsWith(".web.app", StringComparison.Ordinal) || uri.Host.EndsWith(".firebaseapp.com", StringComparison.Ordinal)))', ")")),
+        change("receiver.asks_again", "A body that a receiver on AWS or Google sent to its store already is asked for again, each time paid", (quick,), aws,
+               ("Known(arrival.Fingerprint) ? Taken.Already :", "arrival.At == DateTimeOffset.MinValue ? Taken.Already :")),
+        change("google.every_time", "On Google each question reaches Firestore, and each is paid", (quick,), google_settings, ("TimeSpan.FromSeconds(10)", "TimeSpan.Zero")),
+        change("google.whole_body", "On Google a body of any size is read whole", (quick,), google_server, ("        var most = Limits.BodyBytes + 1;", "        var most = int.MaxValue;")),
+        change("google.header_once", "On Google a header that came twice counts as the first", (quick,), google_server, ("string.Join(',', values.ToArray())", "values.ToArray()[0]!")),
+        change("google.never_again", "On Google a secret that could not be read is never tried again", (quick,), google_server, (" && clock.GetElapsedTime(_failedAt) >= Pause", " && false")),
         # GitHub's deliveries and the page "live".
         change("github.any_signature", "GitHub's signature is not looked at", (quick, steps), "src/Platform.Core/GitHub.cs",
                ("right |= CryptographicOperations.FixedTimeEquals(Of(secret, body), Signature);", "right |= Signature.Length > 0;"), steps="test_github_1"),
@@ -291,8 +317,8 @@ def wrong_code():
 class Copy:
     """A copy of everything that is or could be committed. The mistakes go there and never into the original."""
 
-    def __init__(self, folder, python, dynamo):
-        self.folder, self.python, self.dynamo, self.last = folder, python, dynamo, ""
+    def __init__(self, folder, python, dynamo, firestore):
+        self.folder, self.python, self.dynamo, self.firestore, self.last = folder, python, dynamo, firestore, ""
         names = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=ROOT, check=True, stdout=subprocess.PIPE).stdout.decode().split("\0")
         for name in filter(None, names):
             if (ROOT / name).is_file():
@@ -322,6 +348,8 @@ class Copy:
             more["PLATFORM_TEST_DATABASE"] = postgres.dotnet("postgres", "postgres", postgres.password)
             # The store on AWS is tested against DynamoDB Local, as quick.sh does: without it the unchanged copy fails.
             more["PLATFORM_TEST_DYNAMODB"] = self.dynamo.address
+            # And the store on Google against Firestore's emulator.
+            more["PLATFORM_TEST_FIRESTORE"] = self.firestore.address
             code, text = self.run(["dotnet", "build/f/bin/Platform.Tests/release/Platform.Tests.dll", "-noColor"], **more)
             # Not in the log, because one of the tests is about a table that is not there.
             said = "\n".join(line for line in text.split("\n") if not line.startswith("{"))
@@ -369,12 +397,13 @@ def chosen(words):
 def main(words):
     todo = chosen(words)
     rows, missed = [], []
-    postgres, dynamo = Postgres(), DynamoLocal()
+    postgres, dynamo, firestore = Postgres(), DynamoLocal(), FirestoreEmulator()
     with tempfile.TemporaryDirectory(prefix="wrong-") as folder:
         try:
             postgres.start()
             dynamo.start()
-            copy = Copy(pathlib.Path(folder).resolve(), sys.executable, dynamo)
+            firestore.start()
+            copy = Copy(pathlib.Path(folder).resolve(), sys.executable, dynamo, firestore)
             everything = [(part, faults) for faults in (True, False) for part in ("api", "worker")]
             copy.build(("tests", True), *everything)
             for group in ("quick", "steps", "storm"):
@@ -413,6 +442,7 @@ def main(words):
         finally:
             postgres.remove()
             dynamo.remove()
+            firestore.remove()
 
     text = f"### {len(todo)} mistakes, one at a time\n\n| Mistake | Noticed by |\n|---|---|\n" + "".join(f"| {what} | {noticed} |\n" for what, noticed in rows)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):

@@ -155,6 +155,12 @@
           "Platform.Core": "[1.0.0, )"
         }
       },
+      "platform.google": {
+        "type": "Project",
+        "dependencies": {
+          "Platform.Receiving": "[1.0.0, )"
+        }
+      },
       "platform.lambda": {
         "type": "Project",
         "dependencies": {
@@ -162,6 +168,12 @@
           "AWSSDK.DynamoDBv2": "[4.1.0.4, )",
           "AWSSDK.SimpleSystemsManagement": "[4.1.2.1, )",
           "Amazon.Lambda.Core": "[3.4.0, )",
+          "Platform.Receiving": "[1.0.0, )"
+        }
+      },
+      "platform.receiving": {
+        "type": "Project",
+        "dependencies": {
           "Platform.Core": "[1.0.0, )"
         }
       },

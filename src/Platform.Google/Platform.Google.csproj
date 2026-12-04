@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The receiver on Google's Cloud Run: an HTTP server around the receiver, with Firestore as its store and the secret in Secret
+       Manager. It speaks to Google over Google's REST interfaces with .NET's own HttpClient, so no package of Google's or anybody
+       else's comes along, and nothing of AWS's, Azure's or PostgreSQL's. A test reads what it refers to. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Platform.Receiving/Platform.Receiving.csproj" />
+    <InternalsVisibleTo Include="Platform.Tests" />
+  </ItemGroup>
+</Project>

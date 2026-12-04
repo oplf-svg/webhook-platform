@@ -9,8 +9,8 @@ python3 .github/scripts/test_red.py
 bash .github/scripts/prepare.sh
 
 echo "Two builds: one that is meant to be used, and one that can be told to die."
-for part in api worker lambda; do
-  case "$part" in api) name=Platform.Api ;; worker) name=Platform.Worker ;; *) name=Platform.Lambda ;; esac
+for part in api worker lambda google; do
+  case "$part" in api) name=Platform.Api ;; worker) name=Platform.Worker ;; lambda) name=Platform.Lambda ;; *) name=Platform.Google ;; esac
   project="src/$name"
   dotnet publish "$project" --configuration Release --verbosity quiet --artifacts-path build/r --output "build/release/$part"
   dotnet publish "$project" --configuration Release --verbosity quiet --artifacts-path build/f --output "build/faults/$part" -p:Faults=true

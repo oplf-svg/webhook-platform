@@ -1,6 +1,6 @@
 using Platform.Core;
 
-namespace Platform.Lambda;
+namespace Platform.Receiving;
 
 /// <summary>What became of a delivery: new, or the same body was already here.</summary>
 public enum Taken
@@ -15,7 +15,7 @@ public enum Taken
 /// </summary>
 public sealed record Arrival(string Fingerprint, DateTimeOffset At, Run? Run, string? Aside);
 
-/// <summary>One run as the page "live" gets it, the same fields as on Azure.</summary>
+/// <summary>One run as the page "live" gets it, the same fields in every cloud.</summary>
 public sealed record LiveRun(
     long Run, int Attempt, string Workflow, string Event, string Status, string? Conclusion, DateTime CreatedAt, DateTime? StartedAt, DateTime UpdatedAt);
 

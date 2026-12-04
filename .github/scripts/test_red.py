@@ -52,11 +52,11 @@ PYTEST, PUBLISH = "python -m pytest -p no:cacheprovider", "dotnet publish src/Pl
 CALLS = {
     "tests.sh": ([], [
         "python3 .github/scripts/test_texts.py$", "python3 .github/scripts/test_red.py$", "bash .github/scripts/prepare.sh$",
-        *(PUBLISH.format(part, kind) for part in ("Api", "Worker", "Lambda") for kind in "rf"), "git status --porcelain -- *packages.lock.json$", "bash .github/scripts/quick.sh$",
+        *(PUBLISH.format(part, kind) for part in ("Api", "Worker", "Lambda", "Google") for kind in "rf"), "git status --porcelain -- *packages.lock.json$", "bash .github/scripts/quick.sh$",
         f"{PYTEST} -v test_steps.py$", f"{PYTEST} -s test_storm.py$", "bash .github/scripts/image_try.sh$",
     ]),
     "prepare.sh": ([], ["python3 -m venv build/venv$", "python -m pip install"]),
-    "quick.sh": ([], ["openssl rand", "python3 -c", "docker run --detach", "docker run --detach", "docker exec", "dotnet test --project tests/Platform.Tests --configuration Release$", "docker rm"]),
+    "quick.sh": ([], ["openssl rand", "python3 -c", "docker run --detach", "docker run --detach", "docker run --detach", "docker exec", "dotnet test --project tests/Platform.Tests --configuration Release$", "docker rm"]),
     "wrong.sh": (["2/6"], ["python3 .github/scripts/test_red.py Red$", "bash .github/scripts/prepare.sh$", "python wrong.py 2/6$"]),
     "image_try.sh": ([], [
         "python3 .github/scripts/test_image_look.py$", "python3 .github/scripts/test_image_workflow.py$", "bash .github/scripts/image.sh webhook-platform:new", "python3 .github/scripts/image_test.py webhook-platform:new$",
@@ -73,7 +73,7 @@ RUNNERS, CODES = ("python -m pytest", "dotnet test", "python wrong.py", "python3
 # The only settings that a script may give to what it starts. Any other one could change what a test does, or whether it fails:
 # PYTEST_ADDOPTS=--co only collects the tests, TESTINGPLATFORM_EXITCODE_IGNORE=2 lets failed tests through, STORM_EVENTS=1 is
 # a storm of one event.
-SETTINGS = {"quick.sh": {"PLATFORM_TEST_DATABASE", "PLATFORM_TEST_DYNAMODB"}, "image.sh": {"DOCKER_BUILDKIT"}}
+SETTINGS = {"quick.sh": {"PLATFORM_TEST_DATABASE", "PLATFORM_TEST_DYNAMODB", "PLATFORM_TEST_FIRESTORE"}, "image.sh": {"DOCKER_BUILDKIT"}}
 
 
 class Copy:
@@ -86,7 +86,7 @@ class Copy:
             (self.folder / name).mkdir()
         for name in ("certificates/a.pem", "licenses/a.txt", "LICENSE"):
             (self.folder / name).touch()
-        for name in ("NOTICE", ".github/postgres-image", ".github/dynamodb-image"):
+        for name in ("NOTICE", ".github/postgres-image", ".github/dynamodb-image", ".github/firestore-image"):
             shutil.copyfile(ROOT / name, self.folder / name)
         self.tools.mkdir()
         for name in TOOLS:
@@ -106,7 +106,7 @@ class Copy:
     def run(self, script, fail="", **more):
         """Runs one script. Returns whether it was green, what it called, and what it said."""
         shutil.rmtree(self.folder / "build", ignore_errors=True)
-        for part in ("Api", "Worker", "Lambda"):
+        for part in ("Api", "Worker", "Lambda", "Google"):
             (self.folder / f"build/release/{part.lower()}").mkdir(parents=True)
             (self.folder / f"build/release/{part.lower()}/Platform.{part}.dll").touch()
         if script != "prepare.sh":
@@ -387,7 +387,7 @@ class Mistakes(Case):
             ("tests.sh", "python3 .github/scripts/test_texts.py", ""), ("tests.sh", "python3 .github/scripts/test_red.py", ""), ("tests.sh", "bash .github/scripts/prepare.sh", ""),
             ("tests.sh", f"{publish} build/r", "dotnet publish src/Platform.Api"), ("tests.sh", f"{publish} build/f", "dotnet publish src/Platform.Api"), ("tests.sh", 'changed="$(git status', "git status"), ("tests.sh", "bash .github/scripts/quick.sh", ""),
             ("tests.sh", f"{pytest} -v test_steps.py", "python -m pytest"), ("tests.sh", f"{pytest} -s test_storm.py", "python -m pytest"), ("tests.sh", '[ "${CI:-}" != true ] || bash .github/scripts/image_try.sh', "bash .github/scripts/image_try.sh"),
-            ("prepare.sh", "[ -x build/venv/bin/python ] ||", "python3 -m venv"), ("prepare.sh", "build/venv/bin/python -m pip install", "python -m pip"), ("quick.sh", 'docker run --detach --name "$name" ', "docker run --detach"), ("quick.sh", 'docker run --detach --name "$name-dynamo"', "docker run --detach"), ("quick.sh", "PLATFORM_TEST_DATABASE=", "dotnet test"),
+            ("prepare.sh", "[ -x build/venv/bin/python ] ||", "python3 -m venv"), ("prepare.sh", "build/venv/bin/python -m pip install", "python -m pip"), ("quick.sh", 'docker run --detach --name "$name" ', "docker run --detach"), ("quick.sh", 'docker run --detach --name "$name-dynamo"', "docker run --detach"), ("quick.sh", 'docker run --detach --name "$name-firestore"', "docker run --detach"), ("quick.sh", "PLATFORM_TEST_DATABASE=", "dotnet test"),
             ("wrong.sh", "python3 .github/scripts/test_red.py", ""), ("wrong.sh", "bash .github/scripts/prepare.sh", ""), ("wrong.sh", "../build/venv/bin/python wrong.py", "python wrong.py"),
             ("image_try.sh", "python3 .github/scripts/test_image_look.py", ""), ("image_try.sh", "python3 .github/scripts/test_image_workflow.py", ""), ("image_try.sh", "bash .github/scripts/image.sh", ""), ("image_try.sh", "python3 .github/scripts/image_test.py", ""), ("image_try.sh", "docker save", ""),
             ("image.sh", "DOCKER_BUILDKIT=1 docker build", "docker build"), ("image.sh", "chmod", ""), ("image_list.sh", "docker run --rm", ""), ("image_list.sh", "python3 .github/scripts/image_look.py", ""),

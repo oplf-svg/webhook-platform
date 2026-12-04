@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Platform.Core;
+using Platform.Receiving;
 
 namespace Platform.Lambda;
 
@@ -9,6 +10,9 @@ namespace Platform.Lambda;
 /// </summary>
 public sealed partial record Settings(string Table, string Feed, string SecretParameter, string Repository, IReadOnlySet<string> Origins, string Region)
 {
+    /// <summary>What the receiver needs of them. One reading of the store is given to everybody for five seconds.</summary>
+    public Place Place => new(Feed, Repository, Origins, TimeSpan.FromSeconds(5));
+
     public static Settings Read(Func<string, string?> setting)
     {
         var feed = Required(setting, "PLATFORM_GITHUB_FEED");

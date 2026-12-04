@@ -458,3 +458,20 @@ class DynamoLocal:
 
     def remove(self):
         docker("rm", "--force", "--volumes", self.name, check=False)
+
+
+class FirestoreEmulator:
+    """Google's Firestore emulator in a container, for the tests of the store on Google. Each test uses a project of its own."""
+
+    def __init__(self):
+        self.name = f"crash-firestore-{secrets.token_hex(4)}"
+        self.port = free_port()
+        self.address = f"127.0.0.1:{self.port}"
+
+    def start(self):
+        # The tests wait for it themselves while it starts.
+        image = (ROOT / ".github" / "firestore-image").read_text(encoding="utf-8").strip()
+        docker("run", "--detach", "--name", self.name, "--publish", f"127.0.0.1:{self.port}:8080", image, "gcloud", "emulators", "firestore", "start", "--host-port=0.0.0.0:8080")
+
+    def remove(self):
+        docker("rm", "--force", "--volumes", self.name, check=False)

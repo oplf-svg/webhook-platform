@@ -3,6 +3,8 @@
   <Project Path="src/Platform.Data/Platform.Data.csproj" />
   <Project Path="src/Platform.Api/Platform.Api.csproj" />
   <Project Path="src/Platform.Worker/Platform.Worker.csproj" />
+  <Project Path="src/Platform.Receiving/Platform.Receiving.csproj" />
   <Project Path="src/Platform.Lambda/Platform.Lambda.csproj" />
+  <Project Path="src/Platform.Google/Platform.Google.csproj" />
   <Project Path="tests/Platform.Tests/Platform.Tests.csproj" />
 </Solution>

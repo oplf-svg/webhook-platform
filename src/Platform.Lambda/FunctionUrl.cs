@@ -1,10 +1,11 @@
 using System.Text;
 using System.Text.Json;
+using Platform.Receiving;
 
 namespace Platform.Lambda;
 
-/// <summary>A request as a function URL brings it (the shape of API Gateway's payload 2.0), with the header names in small letters.</summary>
-public sealed record Request(string Method, string Path, IReadOnlyDictionary<string, string> Headers, byte[] Body)
+/// <summary>Requests and answers in the form of a function URL (the shape of API Gateway's payload 2.0).</summary>
+public static class FunctionUrl
 {
     /// <summary>Reads the event. Anything in another form is no request: the function URL never sends that.</summary>
     public static Request Read(ReadOnlySpan<byte> json)
@@ -29,15 +30,7 @@ public sealed record Request(string Method, string Path, IReadOnlyDictionary<str
         return new Request(method, path, headers, encoded ? Convert.FromBase64String(body) : Encoding.UTF8.GetBytes(body));
     }
 
-    public string? Header(string name) => Headers.GetValueOrDefault(name);
-}
-
-/// <summary>An answer as a function URL takes it. The body is always sent as base64, so that no byte is changed on the way.</summary>
-public sealed record Answer(int Status, IReadOnlyDictionary<string, string> Headers, byte[] Body)
-{
-    public static Answer Result(int status, string result, params (string Name, string Value)[] headers) =>
-        new(status, headers.Append(("content-type", "application/json; charset=utf-8")).ToDictionary(header => header.Item1, header => header.Item2, StringComparer.Ordinal),
-            JsonSerializer.SerializeToUtf8Bytes(new { result }));
-
-    public byte[] Write() => JsonSerializer.SerializeToUtf8Bytes(new { statusCode = Status, headers = Headers, body = Convert.ToBase64String(Body), isBase64Encoded = true });
+    /// <summary>The answer as a function URL takes it. The body is always sent as base64, so that no byte is changed on the way.</summary>
+    public static byte[] Write(this Answer answer) =>
+        JsonSerializer.SerializeToUtf8Bytes(new { statusCode = answer.Status, headers = answer.Headers, body = Convert.ToBase64String(answer.Body), isBase64Encoded = true });
 }
