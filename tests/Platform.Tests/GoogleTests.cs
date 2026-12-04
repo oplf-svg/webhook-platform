@@ -159,20 +159,37 @@ public sealed class FirestoreEmulatorTroubleTests
     static Arrival Over(long id = 7) => StoreContract.Arrival(GitHubEvents.Run(id: id, status: "completed", conclusion: "success", updated: "2026-12-01T02:21:09Z"));
 
     [Fact]
-    public async Task On_the_emulator_a_lost_answer_and_a_refusal_are_the_same_as_on_the_fake()
+    public async Task On_the_emulator_a_lost_answer_and_a_refusal_are_the_same_as_on_the_fake() =>
+        await RefusedThenLostAsync(handler => GoogleStores.EmulatorAsync(handler), new HttpClientHandler());
+
+    /// <summary>The same story on the fake, so that the story itself is known to be right where there is no emulator.</summary>
+    [Fact]
+    public async Task On_the_fake_a_lost_answer_and_a_refusal_are_the_same_story() =>
+        await RefusedThenLostAsync(handler => Task.FromResult(new Firestore(new HttpClient(handler), new Uri("http://127.0.0.1:1/v1/"), "test-project", new EmulatorTokens())), new FirestoreFake());
+
+    /// <summary>
+    /// Two commits refused for another one, then made: the first body is new. Then the answer of the second body's commit is lost
+    /// after it was made: the store cannot know, and says so (GitHub gets 503). When the same body comes again, it is already here,
+    /// and was counted once.
+    /// </summary>
+    static async Task RefusedThenLostAsync(Func<HttpMessageHandler, Task<Firestore>> make, HttpMessageHandler inner)
     {
-        var lost = 1;
         var refusals = 2;
-        var store = await GoogleStores.EmulatorAsync(new Trouble(path =>
-            path.EndsWith(":commit", StringComparison.Ordinal) && refusals-- > 0 ? FirestoreFake.Error(HttpStatusCode.Conflict, "ABORTED") : null, () => lost-- > 0));
+        var lose = false;
+        var store = await make(new Trouble(inner, path => path.EndsWith(":commit", StringComparison.Ordinal) && refusals-- > 0 ? FirestoreFake.Error(HttpStatusCode.Conflict, "ABORTED") : null,
+            () => lose && !(lose = false)));
         Assert.Equal(Taken.New, await store.TakeAsync(Over(), CancellationToken.None));
+        Assert.True(refusals < 0, "the refusals were not all used");
+        lose = true;
         await Assert.ThrowsAsync<HttpRequestException>(() => store.TakeAsync(Over(8), CancellationToken.None));
+        Assert.False(lose, "no answer was lost");
         Assert.Equal(Taken.Already, await store.TakeAsync(Over(8), CancellationToken.None));
         Assert.Equal(1, await GoogleStores.SeenAsync(store, "oplf-svg/cloud-labs", 8));
+        Assert.Equal(1, await GoogleStores.SeenAsync(store, "oplf-svg/cloud-labs", 7));
     }
 
-    /// <summary>Between the store and the emulator: answers instead of it, or loses the answer of a commit that it made.</summary>
-    sealed class Trouble(Func<string, HttpResponseMessage?> instead, Func<bool> lose) : DelegatingHandler(new HttpClientHandler())
+    /// <summary>Between the store and Firestore: answers instead of it, or loses the answer of a commit that it made.</summary>
+    sealed class Trouble(HttpMessageHandler inner, Func<string, HttpResponseMessage?> instead, Func<bool> lose) : DelegatingHandler(inner)
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
