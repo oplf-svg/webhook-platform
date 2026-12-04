@@ -155,6 +155,12 @@
           "Platform.Core": "[1.0.0, )"
         }
       },
+      "platform.google": {
+        "type": "Project",
+        "dependencies": {
+          "Platform.Receiving": "[1.0.0, )"
+        }
+      },
       "platform.lambda": {
         "type": "Project",
         "dependencies": {
