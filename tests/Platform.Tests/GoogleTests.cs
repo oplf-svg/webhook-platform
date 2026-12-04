@@ -350,7 +350,11 @@ public sealed class GoogleTests : IAsyncLifetime
         Assert.Equal("10", Assert.Single(answer.Headers.GetValues("retry-after")));
         var (page, _, read) = await SendAsync(new HttpRequestMessage(HttpMethod.Get, "/live.json"));
         Assert.Equal(503, page);
+        // The same answer as on AWS when nothing could be read: ask again in ten seconds, keep nothing, and vary by origin.
         Assert.Equal("no-store", read.Headers.CacheControl!.ToString());
+        Assert.Equal("10", Assert.Single(read.Headers.GetValues("Retry-After")));
+        Assert.Equal("Origin", Assert.Single(read.Headers.Vary));
+        Assert.Empty(await read.Content.ReadAsByteArrayAsync());
         // Tried at most once in ten seconds, whatever comes; then again, and from then on it takes deliveries.
         Assert.Equal(1, _made);
         _clock.Pass(TimeSpan.FromSeconds(9));

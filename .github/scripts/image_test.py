@@ -110,7 +110,8 @@ class Box:
             connection.request(method, path, body, headers or {})
             answer = connection.getresponse()
             text = answer.read()
-            return (answer.status, dict(answer.getheaders()), text) if whole else answer.status
+            # Names of headers in small letters: HTTP does not care how they are written, and Kestrel writes them its own way.
+            return (answer.status, {name.lower(): value for name, value in answer.getheaders()}, text) if whole else answer.status
         except OSError:
             return None
         finally:
