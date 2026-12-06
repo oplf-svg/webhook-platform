@@ -55,8 +55,8 @@ own identity, as with `entra` below:
    delete, and not the migration's own `schema_files`. The right to look into `public` comes in the first part.
 
 A third role only if both of its settings are there: the look's (`PLATFORM_ROLES_LOOK`, its object id
-`PLATFORM_ROLES_LOOK_OBJECT_ID`), for the identity that a deploy's look signs in as to count whether each delivery was worked on
-once (cloud-labs, `live/deploy/once.py`). The first part makes it like the others and lets it look into `public`; the second takes
+`PLATFORM_ROLES_LOOK_OBJECT_ID`), for the identity of the job `once` (below), which counts whether each delivery was worked on
+once. The first part makes it like the others and lets it look into `public`; the second takes
 back all of its rights on tables and gives it `select` on `Roles.OfTheLook` only: `inbox (feed, state, body)` and
 `runs (repository, run_id, seen)`. No other column, no other table, never a write. Its name and identity have to differ from the
 other three.
@@ -64,6 +64,12 @@ other three.
 It changes no role's attributes, makes no password and says no token. The three names and the three identities have to differ.
 The migration's name and identity are the same settings that `migrate` takes; the others are its own. Making the database may take
 as long as it takes; every other statement has the platform's few seconds. When it breaks, it ends with any code but 0.
+
+`once` (`/app/worker/Platform.Worker.dll once`) counts the claim `once` and only reads, as the look's role
+(`PLATFORM_DATABASE` and `PLATFORM_DATABASE_IDENTITY`, as for `migrate`): for each run, its `seen` against the deliveries of the
+feeds `github-…` that are done and are about it (`db/once.sql`, one statement, so one moment). It writes one line, `once: runs
+checked N, seen==stored N, mismatches N`, and nothing of a run or a delivery. Exit code 0: no mismatch. 1: a mismatch, which means
+that a delivery was worked on twice or lost. One at a time is enough; it does not react to SIGTERM and changes nothing.
 
 Any other code means that it broke. The same crash can have another number on another kind of machine, so do not compare it
 with one.

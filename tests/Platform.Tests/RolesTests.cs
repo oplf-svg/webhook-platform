@@ -274,12 +274,17 @@ public sealed class RolesDatabaseTests : IAsyncLifetime
             foreach (var right in new[] { "select", "insert", "update", "delete", "truncate" })
                 Assert.False(await AskAsync<bool>(_plan.Database, $"select has_table_privilege('{_plan.Look}', '{table}', '{right}')"), $"{table} {right}");
             foreach (var column in await ListAsync($"select column_name::text from information_schema.columns where table_name = '{table}'"))
-                Assert.True(reads.TryGetValue(table, out var allowed) && allowed.Contains(column)
+                Assert.True((reads.TryGetValue(table, out var allowed) && allowed.Contains(column))
                     == await AskAsync<bool>(_plan.Database, $"select has_column_privilege('{_plan.Look}', '{table}', '{column}', 'select')"), $"{table}.{column}");
         }
 
         Assert.False(await AskAsync<bool>(_plan.Database, $"select has_schema_privilege('{_plan.Look}', 'public', 'create')"));
         Assert.Equal(_plan.LookObject, await AskAsync<string>(_plan.Database, $"select shobj_description(oid, 'pg_authid') from pg_roles where rolname = '{_plan.Look}'"));
+
+        // And those columns are enough for the job once: it counts as the look.
+        await AskAsync(null, $"alter role \"{_plan.Look}\" password 'for-this-test'");
+        await using var look = Database.OpenWithPassword(new NpgsqlConnectionStringBuilder(Server) { Database = _plan.Database, Username = _plan.Look, Password = "for-this-test" }.ConnectionString, "test");
+        Assert.Equal(new OnceCount(0, 0, 0), await Once.CountAsync(look, CancellationToken.None));
     }
 
     Task<List<string>> RolesAsync() =>
