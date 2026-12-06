@@ -120,6 +120,26 @@ public static partial class Api
     /// </summary>
     public static int ExitCode(EventWorker? worker) => worker is not null && worker.ExecuteTask is not { IsCompletedSuccessfully: true } ? 1 : 0;
 
+    /// <summary>
+    /// Runs the app and gives its exit code. A worker that breaks while the server is still starting stops the start, and then
+    /// the host does not end, it throws that its start was cancelled. That is the same worker that broke, so it ends with 1 too,
+    /// not with a crash whose number differs from machine to machine.
+    /// </summary>
+    public static async Task<int> RunAsync(WebApplication app)
+    {
+        // Found before it runs, because running ends with the app disposed.
+        var worker = Worker(app);
+        try
+        {
+            await app.RunAsync();
+        }
+        catch (OperationCanceledException) when (worker?.ExecuteTask is { IsCompleted: true, IsCompletedSuccessfully: false })
+        {
+        }
+
+        return ExitCode(worker);
+    }
+
     /// <summary>The worker inside, if there is one. Asked for before the app runs: running ends with the app disposed.</summary>
     public static EventWorker? Worker(WebApplication app) => app.Services.GetServices<IHostedService>().OfType<EventWorker>().SingleOrDefault();
 
