@@ -13,6 +13,8 @@ namespace Platform.Data;
 /// <item>As the migration, in the database, whose tables it owns: what the app may do with them, and nothing else. Rights that
 /// somebody else gave are not taken back: only the migration's own.</item>
 /// </list>
+/// A third role is made only when the settings name it: the look's, which a deploy's look signs in as, to count from the tables
+/// whether each delivery was worked on once. It may read the few columns of <see cref="OfTheLook"/>, and nothing else.
 /// It can be run again at any time. It changes no role's attributes and makes no password, and it says no token.
 /// </summary>
 public static partial class Roles
@@ -30,8 +32,19 @@ public static partial class Roles
         ("orders", "select, insert"),
     ];
 
-    /// <summary>Who signs in where, as the settings say.</summary>
-    public sealed record Plan(string Server, string Database, string Admin, string AdminClient, string Migration, string MigrationClient, string MigrationObject, string App, string AppObject)
+    /// <summary>
+    /// The columns that the look may read, and nothing more: no table of orders, no row of its own, never a write. What it counts
+    /// is in cloud-labs, live/deploy/once.py.
+    /// </summary>
+    public static readonly IReadOnlyList<(string Table, string Columns)> OfTheLook =
+    [
+        ("inbox", "feed, state, body"),
+        ("runs", "repository, run_id, seen"),
+    ];
+
+    /// <summary>Who signs in where, as the settings say. The look's role only when both its settings are there.</summary>
+    public sealed record Plan(string Server, string Database, string Admin, string AdminClient, string Migration, string MigrationClient, string MigrationObject, string App, string AppObject,
+        string? Look = null, string? LookObject = null)
     {
         public static Plan Read(Func<string, string?> setting)
         {
@@ -52,6 +65,17 @@ public static partial class Roles
                 throw new InvalidOperationException("The administrator, the migration and the app have to be three roles.");
             if (plan.AdminClient == plan.MigrationClient || plan.MigrationObject == plan.AppObject)
                 throw new InvalidOperationException("The administrator, the migration and the app have to be three identities.");
+            var (look, lookObject) = (setting("PLATFORM_ROLES_LOOK"), setting("PLATFORM_ROLES_LOOK_OBJECT_ID"));
+            if (string.IsNullOrEmpty(look) != string.IsNullOrEmpty(lookObject))
+                throw new InvalidOperationException("PLATFORM_ROLES_LOOK and PLATFORM_ROLES_LOOK_OBJECT_ID come together, or neither.");
+            if (!string.IsNullOrEmpty(look))
+            {
+                plan = plan with { Look = Name(look, "PLATFORM_ROLES_LOOK"), LookObject = Id(lookObject, "PLATFORM_ROLES_LOOK_OBJECT_ID") };
+                if (plan.Look == plan.Admin || plan.Look == plan.Migration || plan.Look == plan.App)
+                    throw new InvalidOperationException("The look has to be a role of its own.");
+                if (plan.LookObject == plan.MigrationObject || plan.LookObject == plan.AppObject)
+                    throw new InvalidOperationException("The look has to be an identity of its own.");
+            }
             if (plan.Database is "postgres" or "template0" or "template1" or "azure_maintenance" or "azure_sys")
                 throw new InvalidOperationException("The Database of PLATFORM_DATABASE has to be the platform's own.");
             return plan;
@@ -92,13 +116,16 @@ public static partial class Roles
     /// <summary>The first part. <paramref name="postgres"/> is signed in to the database postgres, <paramref name="database"/> to the platform's.</summary>
     public static async Task AsAdministratorAsync(Plan plan, NpgsqlDataSource postgres, NpgsqlDataSource database, CancellationToken cancel)
     {
-        foreach (var (role, id) in new[] { (plan.Migration, plan.MigrationObject), (plan.App, plan.AppObject) })
+        var made = new List<(string Role, string Id)> { (plan.Migration, plan.MigrationObject), (plan.App, plan.AppObject) };
+        if (plan.Look is { } look)
+            made.Add((look, plan.LookObject!));
+        foreach (var (role, id) in made)
         {
-            await using var made = postgres.CreateCommand(
+            await using var principal = postgres.CreateCommand(
                 "select from pgaadauth_create_principal_with_oid($1, $2, 'service', false, false) where not exists (select from pg_roles where rolname = $1)");
-            made.Parameters.Add(new() { Value = role });
-            made.Parameters.Add(new() { Value = id });
-            await made.ExecuteNonQueryAsync(cancel);
+            principal.Parameters.Add(new() { Value = role });
+            principal.Parameters.Add(new() { Value = id });
+            await principal.ExecuteNonQueryAsync(cancel);
         }
 
         await using (var known = postgres.CreateCommand("select exists (select from pg_database where datname = $1)"))
@@ -121,7 +148,8 @@ public static partial class Roles
         // Since PostgreSQL 15 only the database's owner may make tables in public. The migration may, so its tables are its own.
         // The app may only look into it. Only the owner of the schema can give that, so not the migration: its grant would do
         // nothing but warn, and nobody hears a warning.
-        await using var right = database.CreateCommand($"grant usage, create on schema public to {Quoted(plan.Migration)}; grant usage on schema public to {Quoted(plan.App)}");
+        var usage = plan.Look is { } reader ? $"; grant usage on schema public to {Quoted(reader)}" : "";
+        await using var right = database.CreateCommand($"grant usage, create on schema public to {Quoted(plan.Migration)}; grant usage on schema public to {Quoted(plan.App)}{usage}");
         await right.ExecuteNonQueryAsync(cancel);
     }
 
@@ -139,6 +167,20 @@ public static partial class Roles
             there.Parameters.Add(new() { Value = table });
             if (await there.ExecuteScalarAsync(cancel) is true)
                 await Run($"grant {rights} on public.{Quoted(table)} to {app}");
+        }
+
+        if (plan.Look is { } look)
+        {
+            // The same for the look: nothing left over, then reading these columns only. Revoking a table's rights takes its
+            // columns' rights too.
+            await Run($"revoke all on all tables in schema public from {Quoted(look)}");
+            foreach (var (table, columns) in OfTheLook)
+            {
+                await using var there = new NpgsqlCommand("select to_regclass('public.' || $1) is not null", connection, transaction);
+                there.Parameters.Add(new() { Value = table });
+                if (await there.ExecuteScalarAsync(cancel) is true)
+                    await Run($"grant select ({columns}) on public.{Quoted(table)} to {Quoted(look)}");
+            }
         }
 
         await transaction.CommitAsync(cancel);

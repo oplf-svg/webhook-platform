@@ -223,7 +223,7 @@ def wrong_code():
                ('As(setting, Admin, "postgres", AdminClient), As(setting, Admin, Database, AdminClient)', 'As(setting, Admin, "postgres", MigrationClient), As(setting, Admin, Database, MigrationClient)')),
         change("roles.unquoted", "Names are written into SQL without quotes, and Azure's names with '-' break it", (quick,), roles, ('? $"\\"{name}\\""', '? name')),
         change("roles.app_may_not_look_in", "The app's right to look into public is given by the migration, which cannot, and nobody hears that", (quick,), roles,
-               ('; grant usage on schema public to {Quoted(plan.App)}"', '"')),
+               ('; grant usage on schema public to {Quoted(plan.App)}{usage}"', '{usage}"')),
         change("roles.with_a_password", "roles signs in with a password where the setting says so", (quick,), roles,
                ('is { Length: > 0 } way && way != "entra"', 'is { Length: > 0 } way && way == "never"'), ('"PLATFORM_DATABASE_SIGN_IN" => "entra",', '"PLATFORM_DATABASE_SIGN_IN" => setting("PLATFORM_DATABASE_SIGN_IN"),')),
         change("roles.identities_swapped", "The migration's role is known by the app's identity, and the app's by the migration's", (quick,), roles,

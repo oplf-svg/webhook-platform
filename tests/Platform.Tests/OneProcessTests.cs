@@ -224,8 +224,8 @@ public sealed class OneProcessDatabaseTests(TestDatabase database) : IClassFixtu
         // A database without the tables: the worker breaks at its first claim, as it does on its own.
         var empty = new NpgsqlConnectionStringBuilder(database.Connection) { Database = "postgres" }.ConnectionString;
         var app = Build(empty);
-        var worker = Platform.Api.Api.Worker(app);
-        var running = app.RunAsync();
+        // As Program.cs runs it. The worker may break while the server is still starting, or after: both end with 1.
+        var running = Platform.Api.Api.RunAsync(app);
         try
         {
             await running.WaitAsync(TimeSpan.FromSeconds(30));
@@ -239,6 +239,6 @@ public sealed class OneProcessDatabaseTests(TestDatabase database) : IClassFixtu
             }
         }
 
-        Assert.Equal(1, Platform.Api.Api.ExitCode(worker));
+        Assert.Equal(1, await running);
     }
 }
