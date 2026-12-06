@@ -54,6 +54,13 @@ own identity, as with `entra` below:
    after all of its rights on tables that the migration gave were taken back (rights that somebody else gave stay). Never
    delete, and not the migration's own `schema_files`. The right to look into `public` comes in the first part.
 
+A third role only if both of its settings are there: the look's (`PLATFORM_ROLES_LOOK`, its object id
+`PLATFORM_ROLES_LOOK_OBJECT_ID`), for the identity that a deploy's look signs in as to count whether each delivery was worked on
+once (cloud-labs, `live/deploy/once.py`). The first part makes it like the others and lets it look into `public`; the second takes
+back all of its rights on tables and gives it `select` on `Roles.OfTheLook` only: `inbox (feed, state, body)` and
+`runs (repository, run_id, seen)`. No other column, no other table, never a write. Its name and identity have to differ from the
+other three.
+
 It changes no role's attributes, makes no password and says no token. The three names and the three identities have to differ.
 The migration's name and identity are the same settings that `migrate` takes; the others are its own. Making the database may take
 as long as it takes; every other statement has the platform's few seconds. When it breaks, it ends with any code but 0.

@@ -12,6 +12,7 @@ public sealed partial class RolesTests : IDisposable
     const string Migration = "22222222-2222-4222-8222-222222222222";
     const string MigrationObject = "33333333-3333-4333-8333-333333333333";
     const string AppObject = "44444444-4444-4444-8444-444444444444";
+    const string LookObject = "55555555-5555-4555-8555-555555555555";
     readonly string _root = Path.Combine(Path.GetTempPath(), $"roles-{Guid.NewGuid():N}.pem");
 
     public void Dispose() => File.Delete(_root);
@@ -79,6 +80,51 @@ public sealed partial class RolesTests : IDisposable
         Assert.Contains(said, Assert.Throws<InvalidOperationException>(() => Roles.Plan.Read(Settings(changed: (name, value)))).Message, StringComparison.Ordinal);
 
     [Fact]
+    public void Without_its_settings_there_is_no_look()
+    {
+        var plan = Roles.Plan.Read(Settings());
+        Assert.Equal((null, null), (plan.Look, plan.LookObject));
+    }
+
+    [Fact]
+    public void With_both_settings_the_look_is_a_role_of_its_own()
+    {
+        var plan = Roles.Plan.Read(Settings(changed: [("PLATFORM_ROLES_LOOK", "live-look"), ("PLATFORM_ROLES_LOOK_OBJECT_ID", LookObject)]));
+        Assert.Equal(("live-look", LookObject), (plan.Look, plan.LookObject));
+    }
+
+    [Theory]
+    [InlineData("live-look", null, "come together")]
+    [InlineData(null, LookObject, "come together")]
+    [InlineData("id-live-app", LookObject, "a role of its own")]
+    [InlineData("id-live-admin", LookObject, "a role of its own")]
+    [InlineData("live-look", AppObject, "an identity of its own")]
+    [InlineData("live-look", MigrationObject, "an identity of its own")]
+    [InlineData("pg_read_all_data", LookObject, "PLATFORM_ROLES_LOOK has to be")]
+    [InlineData("live-look\"; drop table inbox; --", LookObject, "PLATFORM_ROLES_LOOK has to be")]
+    [InlineData("live-look", "look", "GUID")]
+    public void A_look_in_another_form_stops_it(string? look, string? id, string said) =>
+        Assert.Contains(said, Assert.Throws<InvalidOperationException>(() =>
+            Roles.Plan.Read(Settings(changed: [("PLATFORM_ROLES_LOOK", look), ("PLATFORM_ROLES_LOOK_OBJECT_ID", id)]))).Message, StringComparison.Ordinal);
+
+    [Fact]
+    public void The_look_reads_only_columns_that_are_there_and_never_an_order()
+    {
+        var columns = new Dictionary<string, HashSet<string>>();
+        var assembly = typeof(Roles).Assembly;
+        foreach (var name in assembly.GetManifestResourceNames().Where(name => FileOfTheMigration().IsMatch(name)))
+        {
+            using var reader = new StreamReader(assembly.GetManifestResourceStream(name)!);
+            foreach (Match table in TableWithColumns().Matches(reader.ReadToEnd()))
+                columns[table.Groups[1].Value] = [.. ColumnName().Matches(table.Groups[2].Value).Select(column => column.Groups[1].Value)];
+        }
+
+        Assert.Equal(["inbox", "runs"], Roles.OfTheLook.Select(right => right.Table));
+        foreach (var (table, wanted) in Roles.OfTheLook)
+            Assert.All(wanted.Split(", "), column => Assert.Contains(column, columns[table]));
+    }
+
+    [Fact]
     public async Task The_first_sign_in_is_the_administrator_s_in_postgres_with_its_own_token()
     {
         using var server = new SignInTests.Beginning(_root);
@@ -122,6 +168,12 @@ public sealed partial class RolesTests : IDisposable
 
     [GeneratedRegex(@"create table (\w+)", RegexOptions.IgnoreCase)]
     private static partial Regex CreateTable();
+
+    [GeneratedRegex(@"create table (\w+) \((.*?)\n\);", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex TableWithColumns();
+
+    [GeneratedRegex(@"(?m)^  ([a-z_]+) ")]
+    private static partial Regex ColumnName();
 }
 
 /// <summary>Both parts on a real PostgreSQL, with a stand-in for Azure's function that makes Entra roles, and passwords instead of tokens.</summary>
@@ -142,7 +194,7 @@ public sealed class RolesDatabaseTests : IAsyncLifetime
         _admin = new NpgsqlConnectionStringBuilder(Server);
         // With '-' as Azure's names have, so that they work only in quotes.
         _plan = new Roles.Plan(Server, $"roles-{_end}", _admin.Username!, Guid.NewGuid().ToString("D"), $"mig-{_end}", Guid.NewGuid().ToString("D"),
-            Guid.NewGuid().ToString("D"), $"app-{_end}", Guid.NewGuid().ToString("D"));
+            Guid.NewGuid().ToString("D"), $"app-{_end}", Guid.NewGuid().ToString("D"), $"look-{_end}", Guid.NewGuid().ToString("D"));
         await AskAsync(null, $"create database {Postgres}");
         // What Azure's function does, as far as it matters here: a role that may sign in, with no other attribute.
         await AskAsync(Postgres, """
@@ -158,6 +210,7 @@ public sealed class RolesDatabaseTests : IAsyncLifetime
         await AskAsync(null, $"drop database if exists {Postgres} with (force)");
         await AskAsync(null, $"drop role if exists \"{_plan.Migration}\"");
         await AskAsync(null, $"drop role if exists \"{_plan.App}\"");
+        await AskAsync(null, $"drop role if exists \"{_plan.Look}\"");
     }
 
     static NpgsqlDataSource AsAdmin(string database) => Database.OpenWithPassword(new NpgsqlConnectionStringBuilder(Server) { Database = database }.ConnectionString, "test");
@@ -190,7 +243,7 @@ public sealed class RolesDatabaseTests : IAsyncLifetime
             await Roles.AsOwnerAsync(_plan, migration, CancellationToken.None);
             // The migration makes the tables in public, so they are its own.
             await Migrator.ApplyAsync(migration, CancellationToken.None);
-            await using var stray = migration.CreateCommand($"grant delete on inbox to \"{_plan.App}\"");
+            await using var stray = migration.CreateCommand($"grant delete on inbox to \"{_plan.App}\"; grant select on orders, inbox to \"{_plan.Look}\"");
             await stray.ExecuteNonQueryAsync();
         }
 
@@ -213,10 +266,24 @@ public sealed class RolesDatabaseTests : IAsyncLifetime
         Assert.Equal(_plan.AppObject, await AskAsync<string>(_plan.Database, $"select shobj_description(oid, 'pg_authid') from pg_roles where rolname = '{_plan.App}'"));
         // No role was changed.
         Assert.Equal(attributes, await RolesAsync());
+
+        // The look reads its columns, and nothing else: no other column, no other table, no write, nothing that was given before.
+        var reads = Roles.OfTheLook.ToDictionary(right => right.Table, right => right.Columns.Split(", ").ToHashSet());
+        foreach (var (table, _) in Roles.OfTheApp)
+        {
+            foreach (var right in new[] { "select", "insert", "update", "delete", "truncate" })
+                Assert.False(await AskAsync<bool>(_plan.Database, $"select has_table_privilege('{_plan.Look}', '{table}', '{right}')"), $"{table} {right}");
+            foreach (var column in await ListAsync($"select column_name::text from information_schema.columns where table_name = '{table}'"))
+                Assert.True(reads.TryGetValue(table, out var allowed) && allowed.Contains(column)
+                    == await AskAsync<bool>(_plan.Database, $"select has_column_privilege('{_plan.Look}', '{table}', '{column}', 'select')"), $"{table}.{column}");
+        }
+
+        Assert.False(await AskAsync<bool>(_plan.Database, $"select has_schema_privilege('{_plan.Look}', 'public', 'create')"));
+        Assert.Equal(_plan.LookObject, await AskAsync<string>(_plan.Database, $"select shobj_description(oid, 'pg_authid') from pg_roles where rolname = '{_plan.Look}'"));
     }
 
     Task<List<string>> RolesAsync() =>
-        ListAsync($"select rolname || rolsuper || rolcreaterole || rolcreatedb || rolcanlogin || rolinherit || rolreplication || rolbypassrls || coalesce(rolconnlimit, 0) from pg_roles where rolname in ('{_plan.Migration}', '{_plan.App}') order by rolname");
+        ListAsync($"select rolname || rolsuper || rolcreaterole || rolcreatedb || rolcanlogin || rolinherit || rolreplication || rolbypassrls || coalesce(rolconnlimit, 0) from pg_roles where rolname in ('{_plan.Migration}', '{_plan.App}', '{_plan.Look}') order by rolname");
 
     async Task<List<string>> ListAsync(string sql)
     {
