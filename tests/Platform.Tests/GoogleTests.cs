@@ -424,6 +424,14 @@ public sealed class GoogleTests : IAsyncLifetime
         public override long GetTimestamp() => global::System.Diagnostics.Stopwatch.GetTimestamp() + Interlocked.Read(ref _passed) * global::System.Diagnostics.Stopwatch.Frequency / TimeSpan.TicksPerSecond;
     }
 
+    [Fact]
+    public void The_front_door_is_an_origin_of_its_own_beside_the_site()
+    {
+        var settings = Settings.Read(name => name == "PLATFORM_LIVE_ORIGINS" ? $"{Site},https://oplf.dev" : Setting(name));
+        Assert.Equal(new HashSet<string> { Site, "https://oplf.dev" }, settings.Origins);
+        Assert.Equal(settings.Origins, settings.Place.Origins);
+    }
+
     [Theory]
     [InlineData("PLATFORM_GOOGLE_PROJECT", null, "PLATFORM_GOOGLE_PROJECT is not set")]
     [InlineData("PLATFORM_GOOGLE_PROJECT", "Showcase_Live", "PLATFORM_GOOGLE_PROJECT has to be")]
@@ -434,6 +442,12 @@ public sealed class GoogleTests : IAsyncLifetime
     [InlineData("PLATFORM_LIVE_ORIGINS", "http://showcase-site.web.app", "PLATFORM_LIVE_ORIGINS has to be")]
     [InlineData("PLATFORM_LIVE_ORIGINS", "https://showcase-site.web.app/", "PLATFORM_LIVE_ORIGINS has to be")]
     [InlineData("PLATFORM_LIVE_ORIGINS", "https://web.app.evil.example", "PLATFORM_LIVE_ORIGINS has to be")]
+    [InlineData("PLATFORM_LIVE_ORIGINS", "http://oplf.dev", "PLATFORM_LIVE_ORIGINS has to be")]
+    [InlineData("PLATFORM_LIVE_ORIGINS", "https://oplf.dev/", "PLATFORM_LIVE_ORIGINS has to be")]
+    [InlineData("PLATFORM_LIVE_ORIGINS", "https://oplf.dev:444", "PLATFORM_LIVE_ORIGINS has to be")]
+    [InlineData("PLATFORM_LIVE_ORIGINS", "https://www.oplf.dev", "PLATFORM_LIVE_ORIGINS has to be")]
+    [InlineData("PLATFORM_LIVE_ORIGINS", "https://*.oplf.dev", "PLATFORM_LIVE_ORIGINS has to be")]
+    [InlineData("PLATFORM_LIVE_ORIGINS", "https://oplf.dev.evil.example", "PLATFORM_LIVE_ORIGINS has to be")]
     [InlineData("PORT", "0", "PORT has to be")]
     public void Settings_in_another_form_stop_the_start(string name, string? value, string said)
     {

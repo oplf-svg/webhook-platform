@@ -21,10 +21,13 @@ public sealed partial record Settings(string Table, string Feed, string SecretPa
         var origins = Required(setting, "PLATFORM_LIVE_ORIGINS").Split(',', StringSplitOptions.TrimEntries);
         foreach (var origin in origins)
         {
-            // Only whole origins of a CloudFront site, exactly as a browser sends them. The Azure site reads its own receiver.
+            // Only whole origins of a CloudFront site, exactly as a browser sends them, and the front door. The Azure site reads its
+            // own receiver.
+            if (origin == FrontDoor.Origin)
+                continue;
             if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || uri.GetLeftPart(UriPartial.Authority) != origin
                 || !uri.Host.EndsWith(".cloudfront.net", StringComparison.Ordinal) || !uri.IsDefaultPort)
-                throw new InvalidOperationException("PLATFORM_LIVE_ORIGINS has to be origins of the form https://name.cloudfront.net, separated by commas.");
+                throw new InvalidOperationException($"PLATFORM_LIVE_ORIGINS has to be origins of the form https://name.cloudfront.net, or {FrontDoor.Origin}, separated by commas.");
         }
 
         return new Settings(

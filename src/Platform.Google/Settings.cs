@@ -25,10 +25,13 @@ public sealed partial record Settings(string Project, string Feed, string Secret
         var origins = Required(setting, "PLATFORM_LIVE_ORIGINS").Split(',', StringSplitOptions.TrimEntries);
         foreach (var origin in origins)
         {
-            // Only whole origins of a Firebase site, exactly as a browser sends them. The other clouds' sites read their own receivers.
+            // Only whole origins of a Firebase site, exactly as a browser sends them, and the front door. The other clouds' sites read
+            // their own receivers.
+            if (origin == FrontDoor.Origin)
+                continue;
             if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || uri.GetLeftPart(UriPartial.Authority) != origin || !uri.IsDefaultPort
                 || !(uri.Host.EndsWith(".web.app", StringComparison.Ordinal) || uri.Host.EndsWith(".firebaseapp.com", StringComparison.Ordinal)))
-                throw new InvalidOperationException("PLATFORM_LIVE_ORIGINS has to be origins of the form https://name.web.app or https://name.firebaseapp.com, separated by commas.");
+                throw new InvalidOperationException($"PLATFORM_LIVE_ORIGINS has to be origins of the form https://name.web.app or https://name.firebaseapp.com, or {FrontDoor.Origin}, separated by commas.");
         }
 
         // Cloud Run says on which port to listen. Without it, as in the image's tests, 8080.
