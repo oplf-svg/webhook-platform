@@ -13,6 +13,9 @@ public sealed partial record Settings(string Table, string Feed, string SecretPa
     /// <summary>What the receiver needs of them. One reading of the store is given to everybody for five seconds.</summary>
     public Place Place => new(Feed, Repository, Origins, TimeSpan.FromSeconds(5));
 
+    /// <summary>The name of the copy on AWS under the front door's domain, exactly as a browser sends it.</summary>
+    public const string OwnName = "https://aws.oplf.dev";
+
     public static Settings Read(Func<string, string?> setting)
     {
         var feed = Required(setting, "PLATFORM_GITHUB_FEED");
@@ -21,13 +24,13 @@ public sealed partial record Settings(string Table, string Feed, string SecretPa
         var origins = Required(setting, "PLATFORM_LIVE_ORIGINS").Split(',', StringSplitOptions.TrimEntries);
         foreach (var origin in origins)
         {
-            // Only whole origins of a CloudFront site, exactly as a browser sends them, and the front door. The Azure site reads its
-            // own receiver.
-            if (origin == FrontDoor.Origin)
+            // Only whole origins of a CloudFront site, exactly as a browser sends them, the front door, and this copy's own name
+            // under it. The other clouds' copies read their own receivers.
+            if (origin is FrontDoor.Origin or OwnName)
                 continue;
             if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || uri.GetLeftPart(UriPartial.Authority) != origin
                 || !uri.Host.EndsWith(".cloudfront.net", StringComparison.Ordinal) || !uri.IsDefaultPort)
-                throw new InvalidOperationException($"PLATFORM_LIVE_ORIGINS has to be origins of the form https://name.cloudfront.net, or {FrontDoor.Origin}, separated by commas.");
+                throw new InvalidOperationException($"PLATFORM_LIVE_ORIGINS has to be origins of the form https://name.cloudfront.net, {FrontDoor.Origin} or {OwnName}, separated by commas.");
         }
 
         return new Settings(

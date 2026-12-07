@@ -425,10 +425,10 @@ public sealed class GoogleTests : IAsyncLifetime
     }
 
     [Fact]
-    public void The_front_door_is_an_origin_of_its_own_beside_the_site()
+    public void The_front_door_and_this_copy_s_own_name_are_origins_of_their_own_beside_the_site()
     {
-        var settings = Settings.Read(name => name == "PLATFORM_LIVE_ORIGINS" ? $"{Site},https://oplf.dev" : Setting(name));
-        Assert.Equal(new HashSet<string> { Site, "https://oplf.dev" }, settings.Origins);
+        var settings = Settings.Read(name => name == "PLATFORM_LIVE_ORIGINS" ? $"{Site},https://oplf.dev,https://gcp.oplf.dev" : Setting(name));
+        Assert.Equal(new HashSet<string> { Site, "https://oplf.dev", "https://gcp.oplf.dev" }, settings.Origins);
         Assert.Equal(settings.Origins, settings.Place.Origins);
     }
 
@@ -448,6 +448,10 @@ public sealed class GoogleTests : IAsyncLifetime
     [InlineData("PLATFORM_LIVE_ORIGINS", "https://www.oplf.dev", "PLATFORM_LIVE_ORIGINS has to be")]
     [InlineData("PLATFORM_LIVE_ORIGINS", "https://*.oplf.dev", "PLATFORM_LIVE_ORIGINS has to be")]
     [InlineData("PLATFORM_LIVE_ORIGINS", "https://oplf.dev.evil.example", "PLATFORM_LIVE_ORIGINS has to be")]
+    [InlineData("PLATFORM_LIVE_ORIGINS", "https://aws.oplf.dev", "PLATFORM_LIVE_ORIGINS has to be")]
+    [InlineData("PLATFORM_LIVE_ORIGINS", "https://azure.oplf.dev", "PLATFORM_LIVE_ORIGINS has to be")]
+    [InlineData("PLATFORM_LIVE_ORIGINS", "http://gcp.oplf.dev", "PLATFORM_LIVE_ORIGINS has to be")]
+    [InlineData("PLATFORM_LIVE_ORIGINS", "https://gcp.oplf.dev:444", "PLATFORM_LIVE_ORIGINS has to be")]
     [InlineData("PORT", "0", "PORT has to be")]
     public void Settings_in_another_form_stop_the_start(string name, string? value, string said)
     {

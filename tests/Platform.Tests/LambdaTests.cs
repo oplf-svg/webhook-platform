@@ -399,14 +399,14 @@ public sealed class LambdaTests : IDisposable
     }
 
     [Fact]
-    public async Task The_front_door_may_read_live_json_too_and_only_as_exactly_its_origin()
+    public async Task The_front_door_and_this_copy_s_own_name_may_read_live_json_too_and_only_exactly()
     {
-        var settings = Settings.Read(name => name == "PLATFORM_LIVE_ORIGINS" ? $"{Site},https://oplf.dev" : Setting(name));
-        Assert.Equal(new HashSet<string> { Site, "https://oplf.dev" }, settings.Origins);
+        var settings = Settings.Read(name => name == "PLATFORM_LIVE_ORIGINS" ? $"{Site},https://oplf.dev,https://aws.oplf.dev" : Setting(name));
+        Assert.Equal(new HashSet<string> { Site, "https://oplf.dev", "https://aws.oplf.dev" }, settings.Origins);
         var receiver = new Receiver(settings.Place, Secret, _store, _clock, _log);
-        foreach (var allowed in new[] { Site, "https://oplf.dev" })
+        foreach (var allowed in new[] { Site, "https://oplf.dev", "https://aws.oplf.dev" })
             Assert.Equal(allowed, (await receiver.AnswerAsync(Live(allowed), CancellationToken.None)).Headers["access-control-allow-origin"]);
-        foreach (var other in new[] { "http://oplf.dev", "https://www.oplf.dev", "https://oplf.dev:443", "https://oplf.dev.evil.example", "null" })
+        foreach (var other in new[] { "http://oplf.dev", "https://www.oplf.dev", "https://azure.oplf.dev", "https://gcp.oplf.dev", "http://aws.oplf.dev", "https://oplf.dev:443", "https://oplf.dev.evil.example", "null" })
             Assert.False((await receiver.AnswerAsync(Live(other), CancellationToken.None)).Headers.ContainsKey("access-control-allow-origin"), other);
     }
 
@@ -570,6 +570,10 @@ public sealed class LambdaTests : IDisposable
     [InlineData("PLATFORM_LIVE_ORIGINS", "https://*.oplf.dev", "cloudfront.net")]
     [InlineData("PLATFORM_LIVE_ORIGINS", "https://oplf.dev.evil.example", "cloudfront.net")]
     [InlineData("PLATFORM_LIVE_ORIGINS", "https://OPLF.dev", "cloudfront.net")]
+    [InlineData("PLATFORM_LIVE_ORIGINS", "https://azure.oplf.dev", "cloudfront.net")]
+    [InlineData("PLATFORM_LIVE_ORIGINS", "https://gcp.oplf.dev", "cloudfront.net")]
+    [InlineData("PLATFORM_LIVE_ORIGINS", "http://aws.oplf.dev", "cloudfront.net")]
+    [InlineData("PLATFORM_LIVE_ORIGINS", "https://aws.oplf.dev/", "cloudfront.net")]
     [InlineData("PLATFORM_GITHUB_FEED", "north-web", "github-")]
     [InlineData("PLATFORM_GITHUB_FEED", "github-Cloud", "github-")]
     [InlineData("PLATFORM_LIVE_REPOSITORY", "cloud-labs", "owner/name")]

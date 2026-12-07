@@ -44,8 +44,9 @@ from a fork runs its own workflow files, with any name it likes, so its runs are
 `{"repository", "read_at", "runs": [{"run", "attempt", "workflow", "event", "status", "conclusion", "created_at",
 "started_at", "updated_at"}]}`. The same answer for everybody, made at most once in five seconds whatever the number of
 questions, `Cache-Control: public, max-age=5`. A browser may read it only on the origins of `PLATFORM_LIVE_ORIGINS`, which name the site
-of this receiver's own cloud and no other, and the front door `https://oplf.dev`, which sends a reader to whichever copy answers
-and so reads that copy's receiver: nothing goes from one cloud to the other. Any other page gets the same answer without
+of this receiver's own cloud and no other, the front door `https://oplf.dev`, which sends a reader to whichever copy answers
+and so reads that copy's receiver, and that copy's own name under it (`https://aws.oplf.dev`, `https://azure.oplf.dev`,
+`https://gcp.oplf.dev`): nothing goes from one cloud to the other. Any other page gets the same answer without
 that permission. Without the database: 503, `Retry-After: 10`, `Cache-Control: no-store`, and
 nothing else; a failed reading is kept for three seconds too, so that a flood of questions does not become one of the database.
 
@@ -81,8 +82,9 @@ The receiver on AWS (`src/Platform.Lambda`) holds to this page too, so that the 
 on AWS Lambda's own .NET 10 behind a function URL, with one DynamoDB table and the secret in SSM Parameter Store, made by the
 stack in `cloud-labs`. Its files come in the same signed image, under `/app/lambda/`. **Nothing goes from one cloud to the
 other**: it reaches only DynamoDB and SSM of its own account and region, it uses only AWS's libraries for them, its secret is one
-of its own, and `/live.json` may be read in a browser only on the CloudFront site and the front door (`PLATFORM_LIVE_ORIGINS`
-refuses any other host, and the front door in any form but exactly `https://oplf.dev`). Tests say so: the receiver's code names nothing of Azure, of PostgreSQL or of an identity of Azure's, and refers to no
+of its own, and `/live.json` may be read in a browser only on the CloudFront site, the front door and `aws.oplf.dev`
+(`PLATFORM_LIVE_ORIGINS` refuses any other host, and those two in any form but exactly `https://oplf.dev` and
+`https://aws.oplf.dev`). Tests say so: the receiver's code names nothing of Azure, of PostgreSQL or of an identity of Azure's, and refers to no
 library but ours, .NET's and AWS's three (which bring two more: AWS's for numbers, and .NET's System.IO.Hashing).
 
 There is no worker on AWS. A delivery is checked, kept and applied in the same request: under `d#` and the SHA-256 of its body,
@@ -113,8 +115,8 @@ image as `/usr/bin/dotnet /app/google/Platform.Google.dll`, with Firestore's def
 Manager, made by the stack in `cloud-labs`. It shares the receiver itself with AWS (`src/Platform.Receiving`): the same answers, the
 same order of news, the same refusals. **Nothing goes from one cloud to the other**: it reaches only Firestore and Secret Manager
 of its own project, signed in as the service account that Cloud Run gives it, by the metadata server on the same machine (no key
-anywhere), and `/live.json` may be read in a browser only on the Firebase site and the front door (`PLATFORM_LIVE_ORIGINS`
-refuses any host but `*.web.app`, `*.firebaseapp.com` and exactly `https://oplf.dev`). It speaks to Google over Google's REST interfaces with .NET's own HTTP client, so it brings
+anywhere), and `/live.json` may be read in a browser only on the Firebase site, the front door and `gcp.oplf.dev` (`PLATFORM_LIVE_ORIGINS`
+refuses any host but `*.web.app`, `*.firebaseapp.com` and exactly `https://oplf.dev` and `https://gcp.oplf.dev`). It speaks to Google over Google's REST interfaces with .NET's own HTTP client, so it brings
 **no package at all**: tests say that its code refers to nothing but ours, .NET's and ASP.NET's, and names nothing of AWS, of
 Azure or of PostgreSQL; the image's look refuses a `google/` that holds a package.
 
