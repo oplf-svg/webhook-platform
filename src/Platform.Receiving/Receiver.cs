@@ -9,6 +9,15 @@ namespace Platform.Receiving;
 /// that may read them in a browser, how long one reading of the store is given to everybody, and the name of the level in a log line
 /// as the cloud's log reads it, in capitals if it wants them. Nothing in it names another cloud (the owner's rule).
 /// </summary>
+/// <summary>
+/// The front door: one address before every copy of the site, which sends a reader to whichever copy answers. Its page reads the
+/// receiver of that copy, so every receiver lets it read, as exactly this origin: https, this host, no port, no path.
+/// </summary>
+public static class FrontDoor
+{
+    public const string Origin = "https://oplf.dev";
+}
+
 public sealed record Place(string Feed, string Repository, IReadOnlySet<string> Origins, TimeSpan Fresh, string LevelName = "level", bool LevelInCapitals = false);
 
 /// <summary>
