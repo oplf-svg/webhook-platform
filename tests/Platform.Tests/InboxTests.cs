@@ -25,6 +25,22 @@ public sealed class InboxTests(TestDatabase database) : IClassFixture<TestDataba
 
     Task<Stored> Store(string id = "e1", byte[]? body = null, string feed = "north-web") => _inbox.StoreAsync(feed, id, "north", body ?? Body);
 
+    /// <summary>For many at once: a database on a slow machine may let one of them wait longer than lock_timeout. Nothing of it is
+    /// stored then, and whoever sent the event sends it again (the receiver answers 503).</summary>
+    async Task<Stored> StoreAmongMany(string id, byte[]? body = null)
+    {
+        for (var again = 0; ; again++)
+        {
+            try
+            {
+                return await Store(id, body);
+            }
+            catch (PostgresException problem) when (problem.SqlState == PostgresErrorCodes.LockNotAvailable && again < 5)
+            {
+            }
+        }
+    }
+
     Task<Claim?> Claim(TimeSpan? lease = null, int most = 5, bool onlyWaiting = false) => _inbox.ClaimAsync(lease ?? Long, most, onlyWaiting);
 
     async Task<List<string>> SetAside(int most = 5) => [.. (await _inbox.SetAsideAsync(most)).Select(aside => $"{aside.Feed} {aside.EventId} {aside.Attempts} {aside.Reason}").Order(StringComparer.Ordinal)];
@@ -144,7 +160,7 @@ public sealed class InboxTests(TestDatabase database) : IClassFixture<TestDataba
         for (var round = 0; round < 25; round++)
         {
             var id = $"r{round}";
-            var results = await Task.WhenAll(Enumerable.Range(0, 16).Select(_ => Task.Run(() => Store(id))));
+            var results = await Task.WhenAll(Enumerable.Range(0, 16).Select(_ => Task.Run(() => StoreAmongMany(id))));
             Assert.Single(results, Stored.New);
             Assert.Equal(15, results.Count(result => result == Stored.Already));
             Assert.Equal("waiting 0 16 -", await Row(id));
@@ -157,7 +173,7 @@ public sealed class InboxTests(TestDatabase database) : IClassFixture<TestDataba
         for (var round = 0; round < 25; round++)
         {
             var id = $"r{round}";
-            var results = await Task.WhenAll(Enumerable.Range(0, 16).Select(i => Task.Run(() => Store(id, i % 2 == 0 ? Body : Other))));
+            var results = await Task.WhenAll(Enumerable.Range(0, 16).Select(i => Task.Run(() => StoreAmongMany(id, i % 2 == 0 ? Body : Other))));
             Assert.Single(results, Stored.New);
             Assert.Equal(7, results.Count(result => result == Stored.Already));
             Assert.Equal(8, results.Count(result => result == Stored.Conflict));
