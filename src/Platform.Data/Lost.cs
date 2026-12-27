@@ -197,8 +197,10 @@ public static partial class Lost
             if (total is null)
             {
                 total = json.RootElement.GetProperty("total_count").GetInt32();
-                // More than GitHub gives to one question: in halves.
-                if (total > Most && first < last)
+                // GitHub gives at most 1000 runs to one question, and its count may stop there too: then nobody knows how many there are.
+                if (total >= Most && first == last)
+                    throw new Untold($"GitHub gives at most {Most} runs of one day, and there are that many or more.");
+                if (total >= Most)
                 {
                     var middle = first.AddDays((last.DayNumber - first.DayNumber) / 2);
                     var both = await AskedAsync(asking, repository, first, middle);

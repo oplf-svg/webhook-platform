@@ -93,6 +93,7 @@ def wrong_code():
                ('throw new Untold(status == 0 ? "GitHub did not answer." : $"GitHub did not answer, only an error ({status}).");', 'return "{\\"total_count\\":0,\\"workflow_runs\\":[]}"u8.ToArray();')),
         change("lost.empty_is_fine", "A list without any run is nothing to look for", (quick,), lost, ("if (found.Count == 0)", "if (found.Count < 0)")),
         change("lost.part_of_the_list", "A part of GitHub's list is taken for all of it", (quick,), lost, ('return found.Count >= total ? found : throw', 'return found.Count >= 0 ? found : throw')),
+        change("lost.believes_the_count", "A count that stops at 1000 is taken for all the runs", (quick,), lost, ("if (total >= Most)\n", "if (total > Most)\n")),
         change("lost.first_page_only", "Only the first page is read", (quick,), lost, ("page <= Most / Page", "page <= 1")),
         change("lost.too_old", "A run is looked for however long ago it finished", (quick,), lost, ("run.Updated >= now - Window && ", "")),
         change("lost.too_fresh", "A run is looked for before its news can be here", (quick,), lost, ("run.Updated <= now - Fresh", "run.Updated <= now")),

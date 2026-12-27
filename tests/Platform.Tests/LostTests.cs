@@ -34,6 +34,8 @@ public sealed class LostTests
         public List<Uri> Asked { get; } = [];
         public string Accepted { get; set; } = """{"azure": {"since": "2026-12-17T00:00:00Z", "accepted": []}}""";
         public int? Total { get; set; }
+        // The count stops at what one question may give.
+        public bool CapsTheCount { get; set; }
         public Func<Uri, HttpResponseMessage?> Instead { get; set; } = _ => null;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -58,7 +60,7 @@ public sealed class LostTests
                 ["id"] = run.Id, ["run_attempt"] = run.Attempt, ["status"] = run.Status, ["conclusion"] = run.Conclusion,
                 ["created_at"] = Moment(run.Created), ["updated_at"] = Moment(run.Updated), ["name"] = "night",
             })]);
-            return Task.FromResult(Answer(new JsonObject { ["total_count"] = Total ?? made.Count, ["workflow_runs"] = listed }.ToJsonString()));
+            return Task.FromResult(Answer(new JsonObject { ["total_count"] = Total ?? (CapsTheCount ? Math.Min(made.Count, 1000) : made.Count), ["workflow_runs"] = listed }.ToJsonString()));
         }
 
         public static HttpResponseMessage Answer(string text, HttpStatusCode status = HttpStatusCode.OK) => new(status) { Content = new StringContent(text, Encoding.UTF8, "application/json") };
@@ -269,6 +271,24 @@ public sealed class LostTests
         var (code, output, _, _) = await Run(github, Done([.. runs.Select(run => run.Id)]));
         Assert.Equal((0, "lost: runs at GitHub 2500, stored 2500, missing 0\n"), (code, output));
         Assert.True(github.Asked.Count < 50, $"{github.Asked.Count}");
+    }
+
+    [Fact]
+    public async Task A_count_that_stops_at_1000_does_not_hide_the_oldest_runs()
+    {
+        var runs = Enumerable.Range(1, 1500).Select(id => Ran(id, Hours(2 + id % 96))).ToArray();
+        var (code, output, _, _) = await Run(new GitHub(runs) { CapsTheCount = true }, Done([.. runs.Select(run => run.Id)]));
+        Assert.Equal((0, "lost: runs at GitHub 1500, stored 1500, missing 0\n"), (code, output));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_day_with_1000_runs_or_more_is_could_not_look(bool capped)
+    {
+        var runs = Enumerable.Range(1, 1001).Select(id => Ran(id)).ToArray();
+        var (code, output, error, _) = await Run(new GitHub(runs) { CapsTheCount = capped }, Done([.. runs.Select(run => run.Id)]));
+        Assert.Equal((1, "", Could + "GitHub gives at most 1000 runs of one day, and there are that many or more.\n"), (code, output, error));
     }
 
     [Fact]
