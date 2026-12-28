@@ -50,7 +50,8 @@ flowchart LR
 [The healer](src/Platform.Healer/Healer.cs) looks at a receiver every second. It is never told what was done to it. It can let it run again,
 move the pointer back to the version that it saw working, and write a damaged record back from a second copy.
 [Whole rounds](tests/Platform.Tests/ArenaTests.cs) try it: five attacks, each with the healer and without it. Three of them have to win
-without it, or it would prove nothing. It runs in tests only, until there is a copy of the platform that may be attacked.
+without it, or it would prove nothing. [Its form for AWS](src/Platform.HealerAws) comes in the image, but runs nowhere until there is a
+copy of the platform that may be attacked.
 
 ## The image
 

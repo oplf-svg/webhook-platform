@@ -1,10 +1,10 @@
-# The API and the worker in one image, the receiver for AWS Lambda, and the receiver for Google's Cloud Run. What it promises stands in docs/container.md.
+# The API and the worker in one image, the receiver for AWS Lambda, the receiver for Google's Cloud Run, and the arena's healer. What it promises stands in docs/container.md.
 #
 # Nothing is run while it is built: no shell, no package manager, no network. So the files in it are the very files that the
 # tests ran against, and for another kind of processor only the base is another one.
 #
-# .github/scripts/image.sh builds it. The folder that it sends to Docker holds api/, worker/, lambda/, google/, certificates/ and
-# licenses/, nothing else.
+# .github/scripts/image.sh builds it. The folder that it sends to Docker holds api/, worker/, lambda/, google/, healer/,
+# certificates/ and licenses/, nothing else.
 
 # Microsoft's ASP.NET runtime without a shell. The fingerprint names a list that holds linux/amd64 and linux/arm64.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0.15-noble-chiseled@sha256:7c625e44e5d588b4d7b2a913e94ca4bd5098ce47442da404829e4c7936a764e1
@@ -15,6 +15,8 @@ COPY worker/ /app/worker/
 COPY lambda/ /app/lambda/
 # Started by Cloud Run with "/app/google/Platform.Google.dll" after the entry point. Ours alone: no package comes with it.
 COPY google/ /app/google/
+# Never started here either: it goes to Lambda as the receiver for AWS does.
+COPY healer/ /app/healer/
 
 # The roots of clouds that are in no public list, one file for each: they are not secret. Without them somebody would sooner
 # or later switch off the check who the database is. image_look.py knows the fingerprint of each.

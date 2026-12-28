@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The healer of the arena on AWS Lambda: what it may look at and put right, over AWS's own libraries. It refers to nothing of the
+       receiver, so that it can only see what anybody sees who asks it. A test reads what it refers to. -->
+  <PropertyGroup>
+    <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="AWSSDK.Core" />
+    <PackageReference Include="AWSSDK.DynamoDBv2" />
+    <PackageReference Include="AWSSDK.Lambda" />
+    <!-- Not used by our code, but Lambda's own program needs it in this folder: see Platform.Lambda.csproj. -->
+    <PackageReference Include="Amazon.Lambda.Core" />
+    <ProjectReference Include="../Platform.Healer/Platform.Healer.csproj" />
+    <InternalsVisibleTo Include="Platform.Tests" />
+  </ItemGroup>
+</Project>

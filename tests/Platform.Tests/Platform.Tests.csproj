@@ -13,5 +13,6 @@
     <ProjectReference Include="../../src/Platform.Lambda/Platform.Lambda.csproj" />
     <ProjectReference Include="../../src/Platform.Google/Platform.Google.csproj" />
     <ProjectReference Include="../../src/Platform.Healer/Platform.Healer.csproj" />
+    <ProjectReference Include="../../src/Platform.HealerAws/Platform.HealerAws.csproj" />
   </ItemGroup>
 </Project>

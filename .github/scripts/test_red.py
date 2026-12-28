@@ -52,7 +52,7 @@ PYTEST, PUBLISH = "python -m pytest -p no:cacheprovider", "dotnet publish src/Pl
 CALLS = {
     "tests.sh": ([], [
         "python3 .github/scripts/test_texts.py$", "python3 .github/scripts/test_red.py$", "bash .github/scripts/prepare.sh$",
-        *(PUBLISH.format(part, kind) for part in ("Api", "Worker", "Lambda", "Google") for kind in "rf"), "git status --porcelain -- *packages.lock.json$", "bash .github/scripts/quick.sh$",
+        *(PUBLISH.format(part, kind) for part in ("Api", "Worker", "Lambda", "Google", "HealerAws") for kind in "rf"), "git status --porcelain -- *packages.lock.json$", "bash .github/scripts/quick.sh$",
         f"{PYTEST} -v test_steps.py$", f"{PYTEST} -s test_storm.py$", "bash .github/scripts/image_try.sh$",
     ]),
     "prepare.sh": ([], ["python3 -m venv build/venv$", "python -m pip install"]),
@@ -106,9 +106,9 @@ class Copy:
     def run(self, script, fail="", **more):
         """Runs one script. Returns whether it was green, what it called, and what it said."""
         shutil.rmtree(self.folder / "build", ignore_errors=True)
-        for part in ("Api", "Worker", "Lambda", "Google"):
-            (self.folder / f"build/release/{part.lower()}").mkdir(parents=True)
-            (self.folder / f"build/release/{part.lower()}/Platform.{part}.dll").touch()
+        for part, name in (("api", "Api"), ("worker", "Worker"), ("lambda", "Lambda"), ("google", "Google"), ("healer", "HealerAws")):
+            (self.folder / f"build/release/{part}").mkdir(parents=True)
+            (self.folder / f"build/release/{part}/Platform.{name}.dll").touch()
         if script != "prepare.sh":
             (self.folder / "build/venv/bin").mkdir(parents=True)
             self.stand_in(self.folder / "build/venv/bin/python")

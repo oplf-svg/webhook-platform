@@ -17,6 +17,15 @@ The folder holds `Amazon.Lambda.Core.dll`, named in its deps.json, although our 
 loads it from the function's folder before it calls the handler, and without it every start ends at once. The image's look
 refuses an image whose `lambda/` lacks it.
 
+`/app/healer/` holds the healer of the arena (see [the README](../README.md)). It goes to Lambda in the same way, with the handler
+`Platform.HealerAws::Platform.HealerAws.Entry::HandleAsync`, and is called once a round with `{"round": "…"}` and nothing else. Its
+settings are `ARENA_FUNCTION`, `ARENA_ALIAS` and `ARENA_ADDRESS` (what it looks at), `ARENA_RECORDS`, `ARENA_COPY` and
+`ARENA_MOMENTS` (three DynamoDB tables: the records and their second copy with the key `pk`, and what it did with the keys `pk` and
+`number`), `ARENA_COPIES` (how many copies of the
+function may run), `ARENA_SECONDS` (how long a round is) and Lambda's own `AWS_REGION`. A function or table whose name does not
+begin with `arena-` ends the start. Lambda has to give it at least 30 seconds more than `ARENA_SECONDS`, for its last look and
+for what is still to be written, and has to call it once only: without a retry, or a second healer would write under the same round. The image's look refuses a `healer/` that holds anything of a receiver.
+
 `/app/google/` holds the receiver for Google's Cloud Run (see [the contract for GitHub](contract-github.md)): started with
 `/app/google/Platform.Google.dll` after the entry point, as Cloud Run starts it. It listens on Cloud Run's `PORT`, 8080 without
 it. Its settings are `PLATFORM_GOOGLE_PROJECT`, `PLATFORM_GITHUB_FEED`, `PLATFORM_GITHUB_SECRET_NAME` (a secret in Secret Manager

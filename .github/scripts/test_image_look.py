@@ -24,6 +24,9 @@ STAMP = f"1.0.0+{COMMIT}".encode()
 # Put together at run time, so that a check of these sources does not take the made-up folders for real ones.
 PERSON = "somebody"
 LOCKS = {"api": {("Npgsql", "10.0.3"): HASH}, "worker": {("Npgsql", "10.0.3"): HASH}, "lambda": {("Amazon.Lambda.Core", "3.4.0"): HASH, ("AWSSDK.Core", "4.1.1.3"): HASH}, "google": {}}
+LOCKS["healer"] = LOCKS["lambda"]
+# Ours in each program beside itself: what is shared, and what speaks to the database.
+SHARED = {"api": ("Platform.Core", "Platform.Data"), "worker": ("Platform.Core", "Platform.Data"), "lambda": ("Platform.Core",), "google": ("Platform.Core",), "healer": ("Platform.Healer",)}
 ENV = ["PATH=/usr/bin", "APP_UID=1654", "ASPNETCORE_HTTP_PORTS=8080", "DOTNET_VERSION=10.0.15"]
 
 
@@ -77,12 +80,15 @@ def program(name, core=("order.placed",), data=("select pg_advisory_xact_lock",)
 
 def fresh(part, **how):
     """A program as it has to be: the receiver for AWS on Lambda's .NET, with AWS's package and nothing of the database; the
-    receiver for Google on ASP.NET, with no package and nothing of the database."""
-    if part == "lambda":
+    receiver for Google on ASP.NET, with no package and nothing of the database; the healer as the first, without the core."""
+    if part in ("lambda", "healer"):
         how = {"frameworks": ("Microsoft.NETCore.App",), "packages": LOCKS["lambda"], "database": False} | how
     if part == "google":
         how = {"packages": {}, "database": False} | how
-    return program(look.PROGRAMS[part], **how)
+    files = program(look.PROGRAMS[part], **how)
+    if part == "healer":
+        files = {name.replace("Platform.Core.", "Platform.Healer."): data for name, data in files.items()}
+    return files
 
 
 class Looked(unittest.TestCase):
@@ -156,7 +162,7 @@ class Looked(unittest.TestCase):
     def test_a_right_image_passes(self):
         image, files = self.look()
         # 9 files of each program of PostgreSQL's, 8 of the receiver for AWS, the certificate, LICENSE, NOTICE and three licences.
-        self.assertEqual(len(files), 38)
+        self.assertEqual(len(files), 46)
         self.assertRegex(image.id, "^sha256:[0-9a-f]{64}$")
 
     def test_the_roots_of_azure_s_database_come_with_the_base(self):
@@ -211,9 +217,28 @@ class Looked(unittest.TestCase):
                 self.refused("lambda lacks Amazon.Lambda.Core, which Lambda's runtime loads from it")
         # As a lock file without it would have it: the package is gone from the lock, the deps.json and the folder alike.
         self.programs["lambda"] = fresh("lambda", packages={("AWSSDK.Core", "4.1.1.3"): HASH})
-        self.locks = {**LOCKS, "lambda": {("AWSSDK.Core", "4.1.1.3"): HASH}}
+        self.programs["healer"] = fresh("healer", packages={("AWSSDK.Core", "4.1.1.3"): HASH})
+        self.locks = {**LOCKS, "lambda": {("AWSSDK.Core", "4.1.1.3"): HASH}, "healer": {("AWSSDK.Core", "4.1.1.3"): HASH}}
         self.licences.pop("amazon.lambda.core.txt")
         self.refused("lambda lacks Amazon.Lambda.Core")
+
+    def test_the_healer_holds_nothing_of_a_receiver_and_what_lambda_loads(self):
+        self.look()
+        for name in ("Platform.Core.dll", "Platform.Receiving.dll", "Platform.Lambda.dll", "Platform.Google.dll", "Platform.Data.dll", "Npgsql.dll"):
+            with self.subTest(name=name):
+                self.programs["healer"][name] = text("order.placed") + STAMP
+                self.refused("healer holds what it must not need")
+                self.programs["healer"] = fresh("healer")
+        for name in ("Platform.Core.pdb", "Platform.Receiving.pdb", "Platform.Other.dll", "more/Platform.Healer.dll"):
+            with self.subTest(name=name):
+                self.programs["healer"][name] = symbols()
+                self.refused("healer holds files that it must not")
+                self.programs["healer"] = fresh("healer")
+        self.programs["healer"] = fresh("healer", frameworks=("Microsoft.NETCore.App", "Microsoft.AspNetCore.App"))
+        self.refused("healer wants another runtime")
+        self.programs["healer"] = fresh("healer")
+        del self.programs["healer"]["Amazon.Lambda.Core.dll"]
+        self.refused("healer lacks Amazon.Lambda.Core, which Lambda's runtime loads from it")
 
     def test_the_known_roots_are_those_of_azure(self):
         self.assertEqual(set(look.ROOTS), {"DigiCert Global Root G2", "Microsoft RSA Root Certificate Authority 2017"})
@@ -409,13 +434,16 @@ class Looked(unittest.TestCase):
         ]
         for part in look.PROGRAMS:
             for how, words in mistakes:
-                # The receiver for AWS has no part of the database, runs on .NET alone, and its package is another.
-                if part == "lambda" and ("data" in how or how.get("frameworks") == ("Microsoft.NETCore.App",)):
+                # The receiver for AWS has no part of the database, runs on .NET alone, and its package is another. So has the healer,
+                # which has nothing of the core either.
+                if part == "healer" and "core" in how:
+                    continue
+                if part in ("lambda", "healer") and ("data" in how or how.get("frameworks") == ("Microsoft.NETCore.App",)):
                     continue
                 # Nor has the receiver for Google.
                 if part == "google" and "data" in how:
                     continue
-                if part == "lambda" and "packages" in how:
+                if part in ("lambda", "healer") and "packages" in how:
                     how = {"packages": {("AWSSDK.Core", "4.1.1.3") if key == ("Npgsql", "10.0.3") else key: value for key, value in how["packages"].items()}}
                 with self.subTest(part=part, how=how):
                     self.programs[part] = fresh(part, **how)
@@ -433,7 +461,7 @@ class Looked(unittest.TestCase):
     def test_a_program_of_another_commit(self):
         other = b"1.0.0+" + b"b" * 40
         for part, name in look.PROGRAMS.items():
-            for dll in (f"{name}.dll", "Platform.Core.dll", *(["Platform.Data.dll"] if part not in ("lambda", "google") else [])):
+            for dll in (f"{name}.dll", *(f"{one}.dll" for one in SHARED[part])):
                 for stamp in (other, b"", STAMP[:-1], COMMIT.encode()):
                     with self.subTest(part=part, dll=dll, stamp=stamp):
                         self.programs[part][dll] = self.programs[part][dll].replace(STAMP, stamp)
@@ -449,7 +477,7 @@ class Looked(unittest.TestCase):
             "a length too much": b"BSJB" + (size + 1).to_bytes(4, "little") + pack, "a length too little": b"BSJB" + (size - 1).to_bytes(4, "little") + pack,
         }
         for part, name in look.PROGRAMS.items():
-            for pdb in (f"{name}.pdb", "Platform.Core.pdb", *(["Platform.Data.pdb"] if part not in ("lambda", "google") else [])):
+            for pdb in (f"{name}.pdb", *(f"{one}.pdb" for one in SHARED[part])):
                 for what, data in wrong.items():
                     with self.subTest(part=part, pdb=pdb, what=what):
                         self.programs[part][pdb] = data
@@ -504,7 +532,7 @@ class Looked(unittest.TestCase):
     def test_private_in_a_package_of_somebody_else(self):
         # Not refused: it is public already.
         for part in look.PROGRAMS.keys() - look.PACKAGELESS:
-            self.programs[part]["AWSSDK.Core.dll" if part == "lambda" else "Npgsql.dll"] += b"somebody@example.com /home/somebody/x 0f8fad5b-d9cb-469f-a165-70867728950e"
+            self.programs[part]["AWSSDK.Core.dll" if part in ("lambda", "healer") else "Npgsql.dll"] += b"somebody@example.com /home/somebody/x 0f8fad5b-d9cb-469f-a165-70867728950e"
         self.licences["npgsql.txt"] += b" somebody@example.com"
         self.licences["awssdk.core.txt"] += b" somebody@example.com"
         self.look()
