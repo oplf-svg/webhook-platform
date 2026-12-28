@@ -7,5 +7,6 @@
   <Project Path="src/Platform.Lambda/Platform.Lambda.csproj" />
   <Project Path="src/Platform.Google/Platform.Google.csproj" />
   <Project Path="src/Platform.Healer/Platform.Healer.csproj" />
+  <Project Path="src/Platform.HealerAws/Platform.HealerAws.csproj" />
   <Project Path="tests/Platform.Tests/Platform.Tests.csproj" />
 </Solution>

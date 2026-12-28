@@ -74,6 +74,7 @@ def wrong_code():
     lost = "src/Platform.Data/Lost.cs"
     aws, dynamo, aws_settings, store = "src/Platform.Receiving/Receiver.cs", "src/Platform.Lambda/Dynamo.cs", "src/Platform.Lambda/Settings.cs", "src/Platform.Receiving/Store.cs"
     healer = "src/Platform.Healer/Healer.cs"
+    healer_target, healer_records, healer_entry, healer_settings = (f"src/Platform.HealerAws/{name}.cs" for name in ("LambdaTarget", "DynamoRecords", "Entry", "Settings"))
     firestore, google_settings, google_server = "src/Platform.Google/Firestore.cs", "src/Platform.Google/Settings.cs", "src/Platform.Google/Server.cs"
 
     def change(name, what, noticed_by, file, *changes, steps=""):
@@ -123,6 +124,24 @@ def wrong_code():
         change("healer.copies_the_damage", "A changed record is taken over into the second copy", (quick,), healer, ("        var damaged = _known", "        foreach (var (key, record) in now!.Where(one => _known.ContainsKey(one.Key)))\n            _known[key] = record;\n        var damaged = _known")),
         change("healer.forgets_the_copy", "A healer that is started again begins with an empty copy", (quick,), healer, ("_known = new(rows!, StringComparer.Ordinal);", "_known = new(StringComparer.Ordinal);")),
         change("healer.copied_before_it_is", "A record counts as copied although the copy failed", (quick,), healer, ("            if (await WriteAsync(copy, key, record, cancel))\n", "            if (await WriteAsync(copy, key, record, cancel) || true)\n")),
+
+        # The same on AWS.
+        change("healer_aws.any_answer", "Any answer with 200 counts as the receiver's", (quick,), healer_target, ("read.RootElement.TryGetProperty(\"runs\", out var runs) && runs.ValueKind == JsonValueKind.Array", "read.RootElement.TryGetProperty(\"runs\", out _)")),
+        change("healer_aws.refused_is_wrong", "That it may not run looks like any other bad answer", (quick,), healer_target, ("return Look.Refused;", "return Look.Wrong;")),
+        change("healer_aws.no_number_is_off", "A function without a number of its own is taken for one that is switched off", (quick,), healer_target, ("?? int.MaxValue", "?? 0")),
+        change("healer_aws.silence_stops_it", "No answer at all ends the healer", (quick,), healer_target, ("problem is HttpRequestException or JsonException", "problem is JsonException")),
+        change("healer_aws.reads_what_was", "It reads the records as they were a moment ago", (quick,), healer_records, ("ConsistentRead = true", "ConsistentRead = false")),
+        change("healer_aws.first_page_only", "Records after the first page count as gone", (quick,), healer_records, ("while (from is { Count: > 0 });", "while (false);")),
+        change("healer_aws.any_order", "The same record with its fields in another order looks changed", (quick,), healer_records, ("item.OrderBy(field => field.Key, StringComparer.Ordinal)", "item")),
+        change("healer_aws.odd_field_is_nothing", "A field of an unknown kind is passed over, and lost when the record is written back", (quick,), healer_records, ("_ => new JsonObject { [Unknown] = true },", "_ => new JsonObject { [\"NULL\"] = true },")),
+        change("healer_aws.takes_a_hint", "It can be told what was done", (quick,), healer_entry, ("json.RootElement.EnumerateObject().ToList() is [{ Name: \"round\", Value.ValueKind: JsonValueKind.String } only]", "json.RootElement.EnumerateObject().ToList() is [{ Name: \"round\", Value.ValueKind: JsonValueKind.String } only, ..]")),
+        change("healer_aws.log_stops_it", "A moment that cannot be written ends the log", (quick,), healer_entry, ("            catch (Exception problem)\n", "            catch (Exception problem) when (problem is AmazonDynamoDBException)\n")),
+        change("healer_aws.counts_what_is_lost", "A moment that was not written is counted as written", (quick,), healer_entry, ("return (number, written);", "return (number, number);")),
+        change("healer_aws.too_slow", "The healer gives up while its repair is still on the way", (quick,), healer_entry, ("OneCall = TimeSpan.FromSeconds(2)", "OneCall = TimeSpan.FromSeconds(3)")),
+        change("healer_aws.writes_over", "A moment can be written over", (quick,), healer_entry, ("                    ConditionExpression = \"attribute_not_exists(pk)\",\n", "")),
+        change("healer_aws.any_function", "It can be pointed at the receiver of the site", (quick,), healer_settings, ("^arena-[a-z0-9-]{1,50}", "^[a-z0-9-]{1,50}")),
+        change("healer_aws.any_address", "It can be told to ask somebody else", (quick,), healer_settings, ("on\\.aws\\z", "on\\.aws")),
+        change("healer_aws.one_table_for_two", "The records and their second copy can be the same table", (quick,), healer_settings, ("names.Distinct(StringComparer.Ordinal).Count() != names.Length", "names.Length == 0")),
 
         # Who is let in.
         change("signature.every_one", "Every signature is right", (quick, storm), signature, ("var right = false;", "var right = true;")),

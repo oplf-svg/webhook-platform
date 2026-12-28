@@ -23,7 +23,7 @@ public sealed class Healer(ITarget target, IRecords records, IRecords copy, int 
     static readonly TimeSpan Between = TimeSpan.FromSeconds(1);
 
     /// <summary>No call may take longer. One that hangs would keep everything else from being looked at.</summary>
-    static readonly TimeSpan Longest = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan Longest = TimeSpan.FromSeconds(5);
 
     readonly HashSet<string> _trouble = new(StringComparer.Ordinal), _damaged = new(StringComparer.Ordinal);
     Dictionary<string, string>? _known;

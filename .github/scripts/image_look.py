@@ -24,21 +24,29 @@ TAG = "webhook-platform:new"
 SOURCE = "https://github.com/oplf-svg/webhook-platform"
 FROM = re.compile(r"FROM (mcr\.microsoft\.com)/(dotnet/aspnet):(10\.0\.\d+)-noble-chiseled@(sha256:[0-9a-f]{64})")
 OURS = {"ASPNETCORE_HTTP_PORTS": "8080", "DOTNET_hostBuilder__reloadConfigOnChange": "false", "DOTNET_EnableDiagnostics": "0", "DOTNET_gcServer": "0"}
-PROGRAMS = {"api": "Platform.Api", "worker": "Platform.Worker", "lambda": "Platform.Lambda", "google": "Platform.Google"}
+PROGRAMS = {"api": "Platform.Api", "worker": "Platform.Worker", "lambda": "Platform.Lambda", "google": "Platform.Google", "healer": "Platform.HealerAws"}
 # What each wants to run on. The receiver for AWS runs on Lambda's own .NET, which has no ASP.NET, and needs nothing of the database.
 # The receiver for Google runs in this image on Cloud Run, with ASP.NET.
-FRAMEWORKS = {"api": {"Microsoft.AspNetCore.App"}, "worker": {"Microsoft.AspNetCore.App"}, "lambda": {"Microsoft.NETCore.App"}, "google": {"Microsoft.AspNetCore.App"}}
+FRAMEWORKS = {"api": {"Microsoft.AspNetCore.App"}, "worker": {"Microsoft.AspNetCore.App"}, "lambda": {"Microsoft.NETCore.App"}, "google": {"Microsoft.AspNetCore.App"}, "healer": {"Microsoft.NETCore.App"}}
+# What runs on Lambda's own .NET asks for nothing but that.
+ON_LAMBDA = {"lambda", "healer"}
 # Neither receiver needs anything of the database, nor anything of the other's cloud.
-WITHOUT = {"lambda": {"Platform.Data.dll", "Npgsql.dll", "Platform.Google.dll"}, "google": {"Platform.Data.dll", "Npgsql.dll", "Platform.Lambda.dll", "AWSSDK.Core.dll"}}
+WITHOUT = {"lambda": {"Platform.Data.dll", "Npgsql.dll", "Platform.Google.dll"}, "google": {"Platform.Data.dll", "Npgsql.dll", "Platform.Lambda.dll", "AWSSDK.Core.dll"},
+           # The healer sees only what anybody sees who asks the receiver, so it holds nothing of any receiver.
+           "healer": {"Platform.Core.dll", "Platform.Receiving.dll", "Platform.Data.dll", "Npgsql.dll", "Platform.Lambda.dll", "Platform.Google.dll"}}
 # The receiver for Google speaks to Google over HTTP with .NET's own client: it brings no package at all, of Google's or anybody's.
 # A package there would be code from outside that the tests of the store never chose.
 PACKAGELESS = {"google"}
 # And it holds exactly these files, so that nothing comes along unnamed, even a file that no deps.json names.
-ONLY = {"google": {f"{name}{end}" for name in ("Platform.Google", "Platform.Receiving", "Platform.Core") for end in (".dll", ".pdb")} | {"Platform.Google.deps.json", "Platform.Google.runtimeconfig.json"}}
+ONLY = {"google": {f"{name}{end}" for name in ("Platform.Google", "Platform.Receiving", "Platform.Core") for end in (".dll", ".pdb")} | {"Platform.Google.deps.json", "Platform.Google.runtimeconfig.json"},
+        "healer": {f"{name}{end}" for name in ("Platform.HealerAws", "Platform.Healer") for end in (".dll", ".pdb")} | {"Platform.HealerAws.deps.json", "Platform.HealerAws.runtimeconfig.json"}
+        | {f"{name}.dll" for name in ("Amazon.Lambda.Core", "AWSSDK.Core", "AWSSDK.DynamoDBv2", "AWSSDK.Extensions.Numerics", "AWSSDK.Lambda", "System.IO.Hashing")}}
 # What Lambda's managed .NET loads from the function's own folder, by its deps.json, before it ever calls the handler: its own
 # program needs Amazon.Lambda.Core and takes it only from there. Without it every start ends at once and every call is
 # answered with 502, so an image without it must not be published.
-LOADED = {"lambda": {"Amazon.Lambda.Core"}}
+LOADED = {"lambda": {"Amazon.Lambda.Core"}, "healer": {"Amazon.Lambda.Core"}}
+# Ours that a program brings along beside what MARKS names: it has to be of this commit too.
+BESIDE = {"healer": ("Platform.Healer.dll",)}
 # Whoever can change one of these can stand in for the database. Amazon's three roots for London are of May 2021 and last until
 # 2061 and 2121. Read on 24 November 2026 from https://truststore.pki.rds.amazonaws.com/eu-west-2/eu-west-2-bundle.pem
 CERTIFICATES = {"app/certificates/aws-rds-eu-west-2.pem": "sha256:17c557502061c4879b844fff983288a2fb07d520f4cf2a5de60f5cda800a4494"}
@@ -183,7 +191,7 @@ def check_files(image, base):
     below = base["rootfs"]["diff_ids"]
     need(image.config["rootfs"]["diff_ids"][: len(below)] == below, "The image does not stand on the base that the Dockerfile names.")
     # One for each COPY of the Dockerfile, and one for WORKDIR.
-    need(1 <= len(image.layers) - len(below) <= 7, "The image has another number of layers than the Dockerfile makes.")
+    need(1 <= len(image.layers) - len(below) <= 8, "The image has another number of layers than the Dockerfile makes.")
     files, names = {}, set()
     for number in range(len(image.layers)):
         layer = image.layer(number)
@@ -286,7 +294,7 @@ def check_programs(files, locks, commit):
         frameworks = json.loads(files[f"app/{part}/{name}.runtimeconfig.json"])["runtimeOptions"]
         frameworks = frameworks.get("frameworks") or [frameworks["framework"]]
         names = {one["name"] for one in frameworks}
-        need(FRAMEWORKS[part] <= names and (part != "lambda" or names == FRAMEWORKS[part]) and all(one["version"].startswith("10.0.") for one in frameworks), f"{part} wants another runtime than the base has.")
+        need(FRAMEWORKS[part] <= names and (part not in ON_LAMBDA or names == FRAMEWORKS[part]) and all(one["version"].startswith("10.0.") for one in frameworks), f"{part} wants another runtime than the base has.")
         need(not any(f"app/{part}/{dll}" in files for dll in WITHOUT.get(part, ())), f"{part} holds what it must not need.")
         deps = json.loads(files[f"app/{part}/{name}.deps.json"])
         inside = {tuple(key.split("/")): value["sha512"] for key, value in deps["libraries"].items() if value["type"] != "project"}
@@ -298,7 +306,7 @@ def check_programs(files, locks, commit):
             named = {pathlib.PurePosixPath(asset).name for target in deps.get("targets", {}).values() for key, library in target.items() if key.split("/")[0] == package for asset in library.get("runtime", {})}
             need(f"{package}.dll" in named and f"app/{part}/{package}.dll" in files, f"{part} lacks {package}, which Lambda's runtime loads from it.")
         marks = {dll: mark for dll, mark in MARKS.items() if dll not in WITHOUT.get(part, ())}
-        for dll in (f"{name}.dll", *marks):
+        for dll in (f"{name}.dll", *marks, *BESIDE.get(part, ())):
             need(f"+{commit}".encode() in files.get(f"app/{part}/{dll}", b""), f"{dll} of {part} was not made from this commit.")
         for dll, (mark, always) in marks.items():
             data = files.get(f"app/{part}/{dll}", b"")
