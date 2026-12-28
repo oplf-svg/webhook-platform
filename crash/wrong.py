@@ -73,6 +73,7 @@ def wrong_code():
     tokens, roles = "src/Platform.Data/EntraTokens.cs", "src/Platform.Data/Roles.cs"
     lost = "src/Platform.Data/Lost.cs"
     aws, dynamo, aws_settings, store = "src/Platform.Receiving/Receiver.cs", "src/Platform.Lambda/Dynamo.cs", "src/Platform.Lambda/Settings.cs", "src/Platform.Receiving/Store.cs"
+    healer = "src/Platform.Healer/Healer.cs"
     firestore, google_settings, google_server = "src/Platform.Google/Firestore.cs", "src/Platform.Google/Settings.cs", "src/Platform.Google/Server.cs"
 
     def change(name, what, noticed_by, file, *changes, steps=""):
@@ -98,6 +99,30 @@ def wrong_code():
         change("lost.too_old", "A run is looked for however long ago it finished", (quick,), lost, ("run.Updated >= now - Window && ", "")),
         change("lost.too_fresh", "A run is looked for before its news can be here", (quick,), lost, ("run.Updated <= now - Fresh", "run.Updated <= now")),
         change("lost.accepts_every_attempt", "An accepted loss also covers later attempts", (quick,), lost, ("run.Attempt > allowed.GetValueOrDefault(run.Id)", "!allowed.ContainsKey(run.Id)")),
+
+        # The healer of the arena.
+        change("healer.at_the_first", "One bad answer is taken for an outage", (quick,), healer, ("public const int Enough = 3;", "public const int Enough = 1;")),
+        change("healer.believes_at_once", "A new version counts as the one that works while the one before still answers", (quick,), healer, ("public const int Steady = 3;", "public const int Steady = 1;")),
+        change("healer.needs_too_long", "A version is only known to work after ten looks, and an attack can be sooner", (quick,), healer, ("public const int Steady = 3;", "public const int Steady = 10;")),
+        change("healer.counts_all_versions", "Right answers of one version are counted for the next", (quick,), healer, ("_right = version == _seen ? _right + 1 : 1;", "_right++;")),
+        change("healer.not_in_a_row", "Right answers are counted across a bad one", (quick,), healer, ("        _right = 0;\n", "")),
+        change("healer.follows_the_pointer", "The version that works is learned again and again, also from a slow cloud", (quick,), healer, ("            if (_works is null)\n", "")),
+        change("healer.leaves_it_off", "A receiver that is switched off is taken for one with an unknown cause", (quick,), healer, ("CopiesAsync(cancel) >= copies", "CopiesAsync(cancel) >= 0")),
+        change("healer.leaves_the_pointer", "The pointer stays on the broken version", (quick,), healer, ("await target.PointAsync(works, cancel);", "await target.PointAsync(await target.VersionAsync(cancel), cancel);")),
+        change("healer.no_patience", "The next repair is tried before the last one can have worked", (quick,), healer, ("public const int Patience = 5;", "public const int Patience = 0;")),
+        change("healer.no_patience_when_on", "A receiver that was switched on is given no time", (quick,), healer, ("            Say(Word.SwitchedOn, 1);\n            _wait = Patience;", "            Say(Word.SwitchedOn, 1);")),
+        change("healer.one_hides_the_other", "When the copies cannot be looked at, the pointer is not either", (quick,), healer, ("        if (on)\n        {\n            Say(Word.SwitchedOn, 1);", "        if (!allowed)\n            return;\n        if (on)\n        {\n            Say(Word.SwitchedOn, 1);")),
+        change("healer.guesses", "That no cause is known is said although one could not be looked at", (quick,), healer, ("allowed && pointed && !_puzzled", "!_puzzled")),
+        change("healer.puzzled_for_ever", "That no cause is known is said at every look", (quick,), healer, ("            _puzzled = true;\n", "")),
+        change("healer.waits_for_ever", "A call that hangs stops the healer", (quick,), healer, ("await call().WaitAsync(Longest, clock, cancel)", "await call()")),
+        change("healer.trouble_each_time", "The same trouble is said again at every look", (quick,), healer, ("        else if (_trouble.Add(what))\n", "        else if (_trouble.Add(what) || true)\n")),
+        change("healer.does_not_look", "It waits until the time is over and never looks", (quick,), healer, ("            await LookAsync(cancel);\n", "")),
+        change("healer.only_what_is_there", "A record that is gone is not missed", (quick,), healer, ("_known.Where(one => now!.GetValueOrDefault(one.Key) != one.Value)", "_known.Where(one => now!.TryGetValue(one.Key, out var record) && record != one.Value)")),
+        change("healer.damage_each_time", "The same damage is said again at every look", (quick,), healer, ("damaged.Count(one => _damaged.Add(one.Key)) is", "damaged.Count(one => _damaged.Add(one.Key) || true) is")),
+        change("healer.one_stops_the_rest", "One record that cannot be written keeps the others waiting", (quick,), healer, ("                continue;\n            _damaged", "                return;\n            _damaged")),
+        change("healer.copies_the_damage", "A changed record is taken over into the second copy", (quick,), healer, ("        var damaged = _known", "        foreach (var (key, record) in now!.Where(one => _known.ContainsKey(one.Key)))\n            _known[key] = record;\n        var damaged = _known")),
+        change("healer.forgets_the_copy", "A healer that is started again begins with an empty copy", (quick,), healer, ("_known = new(rows!, StringComparer.Ordinal);", "_known = new(StringComparer.Ordinal);")),
+        change("healer.copied_before_it_is", "A record counts as copied although the copy failed", (quick,), healer, ("            if (await WriteAsync(copy, key, record, cancel))\n", "            if (await WriteAsync(copy, key, record, cancel) || true)\n")),
 
         # Who is let in.
         change("signature.every_one", "Every signature is right", (quick, storm), signature, ("var right = false;", "var right = true;")),

@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- What puts the arena's receiver right again. It refers to nothing: no package, no cloud, and no project of ours, so nothing in it
+       can know what an attack is. A test reads what it refers to. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Platform.Tests" />
+  </ItemGroup>
+</Project>

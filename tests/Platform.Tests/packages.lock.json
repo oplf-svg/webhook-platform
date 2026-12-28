@@ -161,6 +161,9 @@
           "Platform.Receiving": "[1.0.0, )"
         }
       },
+      "platform.healer": {
+        "type": "Project"
+      },
       "platform.lambda": {
         "type": "Project",
         "dependencies": {
