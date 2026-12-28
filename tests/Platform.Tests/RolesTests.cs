@@ -125,6 +125,13 @@ public sealed partial class RolesTests : IDisposable
     }
 
     [Fact]
+    public void The_look_s_columns_are_these_and_no_more()
+    {
+        // Written out: a column that is added to the list has to be added here too, by somebody who looks at it.
+        Assert.Equal([("inbox", "feed, state, body"), ("runs", "repository, run_id, attempt, status, seen")], Roles.OfTheLook);
+    }
+
+    [Fact]
     public async Task The_first_sign_in_is_the_administrator_s_in_postgres_with_its_own_token()
     {
         using var server = new SignInTests.Beginning(_root);
@@ -285,6 +292,18 @@ public sealed class RolesDatabaseTests : IAsyncLifetime
         await AskAsync(null, $"alter role \"{_plan.Look}\" password 'for-this-test'");
         await using var look = Database.OpenWithPassword(new NpgsqlConnectionStringBuilder(Server) { Database = _plan.Database, Username = _plan.Look, Password = "for-this-test" }.ConnectionString, "test");
         Assert.Equal(new OnceCount(0, 0, 0), await Once.CountAsync(look, CancellationToken.None));
+        // And for the program lost: a run's number, attempt and status, of one repository.
+        await AskAsync(_plan.Database, """
+            insert into runs (repository, run_id, attempt, workflow, event, status, conclusion, created_at, updated_at, feed, event_id, from_fork)
+            values ('oplf-svg/cloud-labs', 41, 2, 'night', 'schedule', 'completed', 'success', now(), now(), 'github-cloud-labs', 'e0', true),
+                   ('oplf-svg/other', 42, 1, 'night', 'schedule', 'queued', null, now(), now(), 'github-cloud-labs', 'e1', false)
+            """);
+        Assert.Equal([(41L, (2, "completed"))], (await Lost.StoredAsync(look, "oplf-svg/cloud-labs", CancellationToken.None)).Select(row => (row.Key, row.Value)));
+        foreach (var refused in new[] { "select workflow from runs", "select conclusion from runs", "select * from runs", "update runs set status = 'completed'", "update runs set attempt = 9", "delete from runs" })
+        {
+            await using var command = look.CreateCommand(refused);
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync())).SqlState);
+        }
     }
 
     Task<List<string>> RolesAsync() =>

@@ -33,13 +33,13 @@ public static partial class Roles
     ];
 
     /// <summary>
-    /// The columns that the look may read, and nothing more: no table of orders, no row of its own, never a write. What it counts
-    /// is in cloud-labs, live/deploy/once.py.
+    /// The columns that the look may read, and nothing more: no table of orders, no row of its own, never a write. The programs
+    /// once (db/once.sql) and lost (db/lost.sql) sign in as this role.
     /// </summary>
     public static readonly IReadOnlyList<(string Table, string Columns)> OfTheLook =
     [
         ("inbox", "feed, state, body"),
-        ("runs", "repository, run_id, seen"),
+        ("runs", "repository, run_id, attempt, status, seen"),
     ];
 
     /// <summary>Who signs in where, as the settings say. The look's role only when both its settings are there.</summary>

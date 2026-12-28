@@ -58,7 +58,7 @@ A third role only if both of its settings are there: the look's (`PLATFORM_ROLES
 `PLATFORM_ROLES_LOOK_OBJECT_ID`), for the identity of the job `once` (below), which counts whether each delivery was worked on
 once. The first part makes it like the others and lets it look into `public`; the second takes
 back all of its rights on tables and gives it `select` on `Roles.OfTheLook` only: `inbox (feed, state, body)` and
-`runs (repository, run_id, seen)`. No other column, no other table, never a write. Its name and identity have to differ from the
+`runs (repository, run_id, attempt, status, seen)`. No other column, no other table, never a write. Its name and identity have to differ from the
 other three.
 
 It changes no role's attributes, makes no password and says no token. The three names and the three identities have to differ.
@@ -74,6 +74,17 @@ that a delivery was worked on twice or lost. One at a time is enough; it does no
 Any other code means that it broke. The same crash can have another number on another kind of machine, so do not compare it
 with one.
 
+`lost` (`/app/worker/Platform.Worker.dll lost`) looks for what `once` cannot see: a delivery that never got into the database. It
+signs in as `once` does, asks GitHub without a token which runs of a repository finished, and looks for each in `runs`
+(`db/lost.sql`). The rules are those of cloud-labs' `bootstrap/scripts/lost.py`: finished more than an hour and at most 30 days
+ago, made not before the date in that repository's `accepted-losses.json`, here with the same attempt and as `completed`, or with
+a newer attempt. It writes `lost: runs at GitHub N, stored N, missing N`, the numbers of the missing runs, or why nobody could
+tell. Exit code 0: nothing is missing. 1: a run is missing, or GitHub or the database did not say. An image from before this word
+ends with 2.
+
+It needs the way out to `api.github.com` and `raw.githubusercontent.com`. Without a token GitHub answers 60 questions an hour for
+one address, and other programs may leave a cloud by the same one. One look asks for each 100 runs of at most 95 days.
+
 ## Settings
 
 They come from the environment. (ASP.NET would also read an `appsettings.json` in `/app`. There is none, and nothing can be
@@ -86,6 +97,8 @@ Anything else that is wrong stops the start too, with the message of what could 
 | `PLATFORM_DATABASE_SIGN_IN` | all | `entra` (the same as not set) or `password`. An empty value is the same as not set. With `entra` the program signs in to Azure Database for PostgreSQL with a token of its identity in Microsoft Entra, fetched anew for each new connection (one from the pool is not signed in again): `PLATFORM_DATABASE` then has the identity's name as `Username`, one host ending in `.postgres.database.azure.com`, `SSL Mode=VerifyFull`, and no `Password`, `Passfile` or `Root Certificate`, or the start stops. Its `Timeout` becomes 10 seconds. `password` is for tests and for a server outside Azure: the password stands in `PLATFORM_DATABASE`, and the start stops if the host is in Azure or Container Apps gives the program an identity (`IDENTITY_ENDPOINT`, `CONTAINER_APP_NAME`). What holds in any case is the server's own setting: with Entra only, it takes no password |
 | `PLATFORM_DATABASE_IDENTITY` | all, with `entra` | The client id (a GUID) of the identity whose token is fetched |
 | `IDENTITY_ENDPOINT`, `IDENTITY_HEADER` | all, with `entra` | Set by Azure Container Apps: where on the same machine a token is fetched, and the header that proves the program may. The address has to be on this machine |
+| `PLATFORM_LIVE_REPOSITORY` | `lost` | The repository whose finished runs are looked for, as `owner/name` |
+| `PLATFORM_LOST_ACCEPTED` | `lost` | The address of its `accepted-losses.json`, beginning with `https://raw.githubusercontent.com/`. Its part `azure` is read |
 | `PLATFORM_FEEDS` | API | The path of the file with the feeds. It is read once, so other feeds need a new start |
 | `PLATFORM_WORKER` | API | `inside`: the API also runs the worker, in the same process, with a pool of its own under the name `worker`. Not set or empty: the API alone. Any other word stops the start. The worker's pool then holds at most `PLATFORM_LOOPS` + 1 connections, and `Maximum Pool Size` is the API's alone |
 | `PLATFORM_LOOPS`, `PLATFORM_LEASE_MS`, `PLATFORM_PAUSE_MS`, `PLATFORM_MAX_ATTEMPTS`, `PLATFORM_FIRST_DELAY_MS`, `PLATFORM_TROUBLE_DELAY_MS` | Worker, and the API with `PLATFORM_WORKER=inside` | Whole numbers above 0. Without them 4, 30000, 250, 5, 1000 and 5000 |

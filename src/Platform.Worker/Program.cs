@@ -36,6 +36,10 @@ switch (args)
             return 1;
         }
 
+    case ["lost"]:
+        // As the look too. Red when a finished run of GitHub's is not in the database, and when nobody could tell.
+        return await Lost.RunAsync(Setting, Console.Out, Console.Error, CancellationToken.None);
+
     case []:
         builder.Services.AddSingleton(Database.Open(Setting, "worker"));
         builder.Services.AddSingleton(WorkerSettings.Read(builder.Configuration));
@@ -51,6 +55,6 @@ switch (args)
         return worker.ExecuteTask is { IsCompletedSuccessfully: true } ? 0 : 1;
 
     default:
-        await Console.Error.WriteLineAsync("There are four ways to start this: with \"migrate\", with \"roles\", with \"once\", or with nothing.");
+        await Console.Error.WriteLineAsync("There are five ways to start this: with \"migrate\", with \"roles\", with \"once\", with \"lost\", or with nothing.");
         return 2;
 }

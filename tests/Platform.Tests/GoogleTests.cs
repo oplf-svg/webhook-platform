@@ -233,7 +233,23 @@ public sealed class GoogleTests : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        var port = FreePort();
+        // Between finding a free port and listening on it, another test may take it.
+        for (var again = 0; ; again++)
+        {
+            try
+            {
+                await StartAsync(FreePort());
+                return;
+            }
+            catch (IOException) when (again < 5)
+            {
+                await _app!.DisposeAsync();
+            }
+        }
+    }
+
+    async Task StartAsync(int port)
+    {
         var settings = Settings.Read(name => name == "PORT" ? port.ToString(CultureInfo.InvariantCulture) : Setting(name));
         _app = Server.Build(settings, () =>
         {

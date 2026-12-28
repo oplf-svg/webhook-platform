@@ -71,6 +71,7 @@ def wrong_code():
     receiver, api, worker = "src/Platform.Api/Receiver.cs", "src/Platform.Api/Api.cs", "src/Platform.Data/EventWorker.cs"
     settings, database, ledger = "src/Platform.Data/WorkerSettings.cs", "src/Platform.Data/Database.cs", "src/Platform.Data/Ledger.cs"
     tokens, roles = "src/Platform.Data/EntraTokens.cs", "src/Platform.Data/Roles.cs"
+    lost = "src/Platform.Data/Lost.cs"
     aws, dynamo, aws_settings, store = "src/Platform.Receiving/Receiver.cs", "src/Platform.Lambda/Dynamo.cs", "src/Platform.Lambda/Settings.cs", "src/Platform.Receiving/Store.cs"
     firestore, google_settings, google_server = "src/Platform.Google/Firestore.cs", "src/Platform.Google/Settings.cs", "src/Platform.Google/Server.cs"
 
@@ -85,6 +86,19 @@ def wrong_code():
     unreadable = "            await GiveBackAsync(claim, problem.Message, TimeSpan.Zero, forGood: true);\n"
 
     return [
+        # What never got in.
+        change("lost.any_attempt", "A run that was started again counts as stored by its first attempt", (quick,), lost, ("row.Attempt > run.Attempt ||", "row.Attempt > 0 ||")),
+        change("lost.never_over", "A run counts as stored before its end is here", (quick,), lost, ('row.Status == "completed"', 'row.Status.Length > 0')),
+        change("lost.refusal_is_no_run", "When GitHub refuses, nothing is missing", (quick,), lost, ("if (status < 500)", "if (status < 500 && status > 500)"),
+               ('throw new Untold(status == 0 ? "GitHub did not answer." : $"GitHub did not answer, only an error ({status}).");', 'return "{\\"total_count\\":0,\\"workflow_runs\\":[]}"u8.ToArray();')),
+        change("lost.empty_is_fine", "A list without any run is nothing to look for", (quick,), lost, ("if (found.Count == 0)", "if (found.Count < 0)")),
+        change("lost.part_of_the_list", "A part of GitHub's list is taken for all of it", (quick,), lost, ('return found.Count >= total ? found : throw', 'return found.Count >= 0 ? found : throw')),
+        change("lost.believes_the_count", "A count that stops at 1000 is taken for all the runs", (quick,), lost, ("if (total >= Most)\n", "if (total > Most)\n")),
+        change("lost.first_page_only", "Only the first page is read", (quick,), lost, ("page <= Most / Page", "page <= 1")),
+        change("lost.too_old", "A run is looked for however long ago it finished", (quick,), lost, ("run.Updated >= now - Window && ", "")),
+        change("lost.too_fresh", "A run is looked for before its news can be here", (quick,), lost, ("run.Updated <= now - Fresh", "run.Updated <= now")),
+        change("lost.accepts_every_attempt", "An accepted loss also covers later attempts", (quick,), lost, ("run.Attempt > allowed.GetValueOrDefault(run.Id)", "!allowed.ContainsKey(run.Id)")),
+
         # Who is let in.
         change("signature.every_one", "Every signature is right", (quick, storm), signature, ("var right = false;", "var right = true;")),
         change("signature.only_the_start", "Only the first bytes of a signature are compared", (quick,), signature,
