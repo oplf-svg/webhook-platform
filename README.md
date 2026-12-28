@@ -45,6 +45,13 @@ flowchart LR
   reason. Trouble with the database does not count against an event.
 - **An event that kills its worker** is found out: what went down with it is taken up one at a time.
 
+## What puts it right again
+
+[The healer](src/Platform.Healer/Healer.cs) looks at a receiver every second. It is never told what was done to it. It can let it run again,
+move the pointer back to the version that it saw working, and write a damaged record back from a second copy.
+[Whole rounds](tests/Platform.Tests/ArenaTests.cs) try it: five attacks, each with the healer and without it. Three of them have to win
+without it, or it would prove nothing. It runs in tests only, until there is a copy of the platform that may be attacked.
+
 ## The image
 
 From the first run of [image.yml](.github/workflows/image.yml) on, GitHub makes one image of each commit on `main`, from the very
