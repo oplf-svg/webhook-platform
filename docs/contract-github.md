@@ -68,8 +68,9 @@ nothing else; a failed reading is kept for three seconds too, so that a flood of
 
 ## What it does not promise
 
-- **That every delivery arrives.** GitHub does not send a failed delivery again by itself. A check that asks GitHub each morning
-  which deliveries failed, and sends them again, comes with the stack on the cloud.
+- **That every delivery arrives.** GitHub does not send a failed delivery again by itself. A check in cloud-labs asks GitHub each
+  morning which runs finished, and is red if one of them is not in the store. It sends nothing again: a person does, with
+  GitHub's button "Redeliver", which is there for 3 days.
 - That `/live.json` is cheap under any flood. It is cheap for the database. What a cloud charges for each request is held by a
   stop outside this program, which comes with the stack on the cloud.
 - That the name of a workflow is harmless text. It is short and has no control characters, and a page must still set it as text.

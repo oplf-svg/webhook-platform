@@ -63,7 +63,8 @@ in every pull request: on a disk that cannot be written to, without any right of
 
 - Exactly once holds for what is in this database. Calls to others need an id of their own, and come later.
 - Events are kept for ever, and a person has no tool yet to look at what was set aside.
-- It does not run anywhere but in tests. AWS, Azure and Google Cloud come later.
+- The shops' orders run nowhere but in tests. What runs is the receiver of GitHub's news, on AWS, Azure and Google Cloud, each
+  with a store of its own. [cloud-labs](https://github.com/oplf-svg/cloud-labs) deploys it and says what it does there.
 
 ## Run the tests
 
