@@ -360,7 +360,8 @@ def test_14_somebody_holds_what_an_event_needs(world, sent, make_sender, feeds):
         wait_until("it is tried again", lambda: world.one("select reason from inbox where event_id = 'evt_N-waits'"))
         # The other shop does not wait for it.
         wait_until("the other shop's order is done", lambda: world.one("select state from inbox where event_id = 'evt_N-elsewhere'") == "done")
-        time.sleep(13)
+        # Long enough for five attempts, also with the waits growing.
+        time.sleep(17)
     check(world, sent)
 
 

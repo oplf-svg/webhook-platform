@@ -42,7 +42,7 @@ flowchart LR
 - **The mark and the effect are one transaction.** A crash repeats the work but never the effect.
 - **A claim ends by itself.** A worker that comes back too late finds that its claim is gone, and changes nothing.
 - **What fails does not block and does not disappear.** It is tried again, each time later, and is then set aside with its
-  reason. Trouble with the database does not count against an event.
+  reason. Trouble with the database does not count against an event: it waits longer each time, for as long as it takes.
 - **An event that kills its worker** is found out: what went down with it is taken up one at a time.
 
 ## What puts it right again

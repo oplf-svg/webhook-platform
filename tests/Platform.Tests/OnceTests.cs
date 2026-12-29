@@ -97,5 +97,22 @@ public sealed class OnceTests(TestDatabase database) : IClassFixture<TestDatabas
     }
 
     [Fact]
-    public async Task Nothing_at_all_holds() => Assert.Equal(new OnceCount(0, 0, 0), await Count());
+    public async Task Nothing_at_all_does_not_hold()
+    {
+        var count = await Count();
+        Assert.Equal(new OnceCount(0, 0, 0), count);
+        Assert.False(count.Holds);
+    }
+}
+
+/// <summary>When the three numbers say that `once` holds. It needs no database.</summary>
+public sealed class OnceCountTests
+{
+    [Theory]
+    [InlineData(2, 2, 0, true)]
+    [InlineData(2, 1, 1, false)]
+    [InlineData(0, 0, 1, false)]
+    [InlineData(0, 0, 0, false)]
+    public void It_holds_only_when_runs_were_checked_and_none_differs(long runs, long equal, long mismatches, bool holds) =>
+        Assert.Equal(holds, new OnceCount(runs, equal, mismatches).Holds);
 }

@@ -77,8 +77,9 @@ as long as it takes; every other statement has the platform's few seconds. When 
 `once` (`/app/worker/Platform.Worker.dll once`) counts the claim `once` and only reads, as the look's role
 (`PLATFORM_DATABASE` and `PLATFORM_DATABASE_IDENTITY`, as for `migrate`): for each run, its `seen` against the deliveries of the
 feeds `github-…` that are done and are about it (`db/once.sql`, one statement, so one moment). It writes one line, `once: runs
-checked N, seen==stored N, mismatches N`, and nothing of a run or a delivery. Exit code 0: no mismatch. 1: a mismatch, which means
-that a delivery was worked on twice or lost. One at a time is enough; it does not react to SIGTERM and changes nothing.
+checked N, seen==stored N, mismatches N`, and nothing of a run or a delivery. Exit code 0: at least one run was checked and there is no
+mismatch. 1: a mismatch, which means that a delivery was worked on twice or lost, or there was no run to check, as in a new
+database: a count that checked nothing is not a yes. One at a time is enough; it does not react to SIGTERM and changes nothing.
 
 Any other code means that it broke. The same crash can have another number on another kind of machine, so do not compare it
 with one.
@@ -127,6 +128,12 @@ Each line on the standard output is one JSON object with `LogLevel`, `Category`,
 `Exception` in the same line if there is one. It has no time of its own. A crash is plain text on the standard error. No body,
 signature or secret of a feed is in any of them, no token, and no password, unless `PLATFORM_DATABASE` itself is not written as
 it should be: then Npgsql's message can repeat a word of it.
+
+An event whose work met trouble with the database waits between one and two times `PLATFORM_TROUBLE_DELAY_MS`, then twice as
+long each time it meets trouble again, up to 8 times that (between 40 and 80 seconds as it is, so that several tries fit into the
+ten minutes that a deploy's arrival test waits). The process counts this for itself: after a new start an event still waits
+until the time that is stored for it, and only the count begins again, so the wait after that one is short. At the seventh time in a row one line says `trouble with the database 7 times
+in a row`, with the feed and the event. Nothing sets such an event aside.
 
 While tries at the database fail, each loop of the worker waits longer after each one: twice as long, up to the longer of
 `PLATFORM_TROUBLE_DELAY_MS` and twice `PLATFORM_PAUSE_MS` (5 seconds as they are), and by chance anything down to half of that.

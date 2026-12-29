@@ -25,8 +25,16 @@ public sealed record WorkerSettings
     /// <summary>How long an event waits at least when the database was in trouble. That is not the fault of the event.</summary>
     public TimeSpan TroubleDelay { get; init; } = TimeSpan.FromSeconds(5);
 
-    /// <summary>Up to twice as long, and never the same, so that not all of them come back at the same moment.</summary>
-    public TimeSpan DelayAfterTrouble() => TroubleDelay * (1 + Random.Shared.NextDouble());
+    /// <summary>
+    /// How long an event waits after so many tries in a row that met trouble: twice as long each time, so that one event cannot
+    /// take up a loop again and again, but only up to 8 times <see cref="TroubleDelay"/>: the arrival test after a deploy waits
+    /// 600 seconds, and several tries have to fit into that, or it fails and may undo the deploy. Up to twice that, and never the
+    /// same, so that not all of them come back at the same moment.
+    /// </summary>
+    public TimeSpan DelayAfterTrouble(int tries = 1) => TroubleDelay * (1 + Chance()) * Math.Pow(2, Math.Clamp(tries, 1, 4) - 1);
+
+    /// <summary>A number from 0 up to 1. The tests put their own here.</summary>
+    internal Func<double> Chance { get; init; } = Random.Shared.NextDouble;
 
     /// <summary>
     /// How long a loop waits after so many tries in a row that found the database away: twice as long each time, up to the longer

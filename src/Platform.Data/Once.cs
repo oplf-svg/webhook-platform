@@ -5,7 +5,8 @@ namespace Platform.Data;
 /// <summary>Three numbers of the claim `once`: runs, runs whose seen is the number of their done deliveries, mismatches.</summary>
 public sealed record OnceCount(long Runs, long Equal, long Mismatches)
 {
-    public bool Holds => Mismatches == 0;
+    /// <summary>Not without a run: a count that checked nothing must not look like one that holds.</summary>
+    public bool Holds => Runs > 0 && Mismatches == 0;
 
     /// <summary>Only the numbers: the job's log says nothing of a run or a delivery.</summary>
     public override string ToString() => $"runs checked {Runs}, seen==stored {Equal}, mismatches {Mismatches}";
