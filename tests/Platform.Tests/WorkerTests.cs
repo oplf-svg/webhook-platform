@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using Platform.Data;
@@ -162,7 +163,31 @@ public sealed class WorkerTests(TestDatabase database) : IClassFixture<TestDatab
         Assert.True(delays.Max() - delays.Min() > 8);
     }
 
+    [Fact]
+    public async Task An_event_that_meets_trouble_again_waits_longer()
+    {
+        await Store("e0", Sender.Order("N-0"));
+        Assert.True(await _worker.WorkOnceAsync(careful: true));
+        await Store("e1", Sender.Order("N-1"));
+        await using var connection = await database.Outside.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using var hold = new NpgsqlCommand("select 1 from totals for update", connection, transaction);
+        await hold.ExecuteNonQueryAsync();
+        // Its own worker, with waits long enough that a slow machine cannot blur them.
+        using var worker = new EventWorker(_source, _inbox, new Ledger(), _settings with { TroubleDelay = TimeSpan.FromSeconds(5) }, NullLogger<EventWorker>.Instance);
+        for (var i = 0; i < 3; i++)
+        {
+            await database.RunAsync("update inbox set due_at = now() where event_id = 'e1'");
+            Assert.True(await worker.WorkOnceAsync(careful: true));
+        }
+
+        // The third wait is 20 to 40 seconds. Without the count it would be 5 to 10.
+        Assert.True(await database.AskAsync<bool>("select due_at - now() > interval '12 seconds' from inbox where event_id = 'e1'"));
+        Assert.Equal("waiting 0 trouble with the database: 55P03", await Row("e1"));
+    }
+
     [Theory]
+    [InlineData("25P04", true)]
     [InlineData("57P01", true)]
     [InlineData("57014", true)]
     [InlineData("08006", true)]
@@ -209,5 +234,46 @@ public sealed class WorkerTests(TestDatabase database) : IClassFixture<TestDatab
         })));
         Assert.Equal($"{events} {events * (events - 1) / 2}", await Total());
         Assert.Equal(events, await database.AskAsync<long>("select count(*) from inbox where state = 'done' and attempts = 1"));
+    }
+}
+
+/// <summary>What an event meets that the database is in the way of, again and again. It needs no database.</summary>
+public sealed class StuckTests
+{
+    readonly List<(LogLevel Level, string Text)> _said = [];
+
+    [Fact]
+    public void Its_wait_doubles_from_the_first_up_to_32_times_that()
+    {
+        var settings = new WorkerSettings { TroubleDelay = TimeSpan.FromSeconds(5) };
+        foreach (var (tries, shortest) in new[] { (1, 5), (2, 10), (3, 20), (6, 160), (7, 160), (1000, 160) })
+            Assert.All(Enumerable.Range(0, 100), _ => Assert.InRange(settings.DelayAfterTrouble(tries).TotalSeconds, shortest, 2 * shortest));
+    }
+
+    [Fact]
+    public void It_is_said_once_when_it_has_been_long_and_whatever_else_happens_starts_over()
+    {
+        var stuck = new Stuck(new Lines(_said));
+        for (var i = 1; i <= 20; i++)
+            Assert.Equal(i, stuck.Again("north-web", "e1", stuck.Take("north-web", "e1")));
+        var line = Assert.Single(_said);
+        Assert.Equal((LogLevel.Error, "north-web e1: trouble with the database 7 times in a row; it waits and is not set aside"), line);
+        Assert.Equal(20, stuck.Take("north-web", "e1"));
+        Assert.Equal(0, stuck.Take("north-web", "e1"));
+        Assert.Equal(1, stuck.Again("north-web", "e2", 0));
+    }
+
+    [Fact]
+    public void A_transaction_that_took_too_long_is_trouble() =>
+        Assert.True(Trouble.Is(new PostgresException("", "FATAL", "FATAL", "25P04")));
+
+    sealed class Lines(List<(LogLevel, string)> said) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            said.Add((logLevel, formatter(state, exception)));
     }
 }

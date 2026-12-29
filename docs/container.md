@@ -129,6 +129,11 @@ Each line on the standard output is one JSON object with `LogLevel`, `Category`,
 signature or secret of a feed is in any of them, no token, and no password, unless `PLATFORM_DATABASE` itself is not written as
 it should be: then Npgsql's message can repeat a word of it.
 
+An event whose work met trouble with the database waits between one and two times `PLATFORM_TROUBLE_DELAY_MS`, then twice as
+long each time it meets trouble again, up to 32 times that (between 160 and 320 seconds as it is). The process counts this for
+itself, so a new start begins with the short wait. At the seventh time in a row one line says `trouble with the database 7 times
+in a row`, with the feed and the event. Nothing sets such an event aside.
+
 While tries at the database fail, each loop of the worker waits longer after each one: twice as long, up to the longer of
 `PLATFORM_TROUBLE_DELAY_MS` and twice `PLATFORM_PAUSE_MS` (5 seconds as they are), and by chance anything down to half of that.
 With a pause at or above the trouble delay, it so waits between one and two pauses. The first failure is said at once, and so

@@ -231,6 +231,10 @@ def wrong_code():
                ('"the order is already there", TimeSpan.Zero, forGood: true', '"the order is already there", TimeSpan.Zero, forGood: false')),
         change("work.does_not_stop", "Asked to stop, it takes the next event", (steps,), worker, ("while (!stop.IsCancellationRequested)", "while (settings.Loops > 0)"), steps="test_15"),
         change("work.goes_on_with_less", "When one of its loops breaks, a worker goes on with the others", (steps,), worker, ("await stop.CancelAsync();", "await Task.Yield();"), steps="says_so"),
+        change("work.stuck_never_waits_longer", "An event that meets trouble again and again comes back as soon as ever", (quick,), settings, ("Math.Clamp(tries, 1, 6) - 1", "0")),
+        change("work.stuck_is_forgotten", "How often an event met trouble does not reach its wait", (quick,), worker, ("_stuck.Again(claim.Feed, claim.EventId, troubled)", "1")),
+        change("work.stuck_said_each_time", "A stuck event is said again at every try", (quick,), "src/Platform.Data/Stuck.cs", ("tries == SaidAt", "tries >= SaidAt")),
+        change("work.slow_is_the_events_fault", "A transaction that was only slow counts against the event", (quick,), "src/Platform.Data/Trouble.cs", ('code == "25P04" || ', "")),
         change("work.same_moment", "Events that met trouble come back together", (quick,), settings, ("TroubleDelay * (1 + Random.Shared.NextDouble())", "TroubleDelay * (2 - Random.Shared.Next(1))")),
         change("work.same_wait", "Each wait is as short as the first", (quick,), settings, ("Math.Pow(2, Math.Clamp(attempt, 1, 12) - 1)", "Math.Pow(1, Math.Clamp(attempt, 1, 12) - 1)")),
         # One process for both (PLATFORM_WORKER=inside).

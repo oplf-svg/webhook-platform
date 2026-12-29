@@ -11,6 +11,7 @@ public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Le
     readonly TimeProvider _clock = clock ?? TimeProvider.System;
     // One for all loops.
     readonly Outage _outage = new(log, clock ?? TimeProvider.System, settings.Loops);
+    readonly Stuck _stuck = new(log);
 
     /// <summary>What a loop does between two waits, instead of <see cref="WorkOnceAsync"/>. For the tests.</summary>
     internal Func<bool, Task<bool>>? Work { get; init; }
@@ -74,6 +75,7 @@ public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Le
         if (claim is null)
             return false;
 
+        var troubled = _stuck.Take(claim.Feed, claim.EventId);
         Fault.At("worker.after_claim");
         try
         {
@@ -93,7 +95,7 @@ public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Le
         catch (Exception problem) when (Trouble.Is(problem))
         {
             Failed(log, claim.Feed, claim.EventId, claim.Attempt, problem);
-            await GiveBackAsync(claim, $"trouble with the database{Code(problem)}", settings.DelayAfterTrouble(), forGood: false, counts: false);
+            await GiveBackAsync(claim, $"trouble with the database{Code(problem)}", settings.DelayAfterTrouble(_stuck.Again(claim.Feed, claim.EventId, troubled)), forGood: false, counts: false);
         }
         catch (Exception problem)
         {
