@@ -10,7 +10,8 @@ namespace Platform.Tests;
 /// <summary>A worker whose database is away. No database is needed for this, and no test waits for the time to pass.</summary>
 public sealed class WorkerAwayTests
 {
-    static readonly TimeSpan Soon = TimeSpan.FromSeconds(30);
+    static readonly TimeSpan Soon = TimeSpan.FromSeconds(5);
+    static readonly TimeSpan Minute = TimeSpan.FromMinutes(1);
     static readonly NpgsqlException Away = new("no connection");
 
     readonly HeldClock _clock = new();
@@ -31,8 +32,11 @@ public sealed class WorkerAwayTests
             wait.End();
         }
 
-        await worker.StopAsync(CancellationToken.None);
-        Assert.Equal(["the database did not answer"], _log.Said);
+        await Stop(worker);
+        var line = Assert.Single(_log.All);
+        Assert.Equal(LogLevel.Error, line.Level);
+        Assert.IsType<NpgsqlException>(line.Problem);
+        Assert.Equal(Trouble("NpgsqlException", 1, 1, 1), line.Text);
     }
 
     [Fact]
@@ -48,7 +52,7 @@ public sealed class WorkerAwayTests
             wait.End();
         }
 
-        await worker.StopAsync(CancellationToken.None);
+        await Stop(worker);
         Assert.All(waits.Skip(4), seconds => Assert.InRange(seconds, 2.5, 5));
         Assert.True(waits.Skip(4).Distinct().Count() > 40);
     }
@@ -73,8 +77,9 @@ public sealed class WorkerAwayTests
         // No wait after the event, and the next trouble begins small.
         var again = await _clock.WaitAsync();
         Assert.InRange(again.Length.TotalMilliseconds, 250, 500);
-        await worker.StopAsync(CancellationToken.None);
-        Assert.Equal(["the database did not answer", "the database answers again", "the database did not answer"], _log.Said);
+        await Stop(worker);
+        var trouble = Trouble("NpgsqlException", 1, 1, 1);
+        Assert.Equal([trouble, Again(3), trouble], _log.Said);
     }
 
     [Fact]
@@ -85,47 +90,161 @@ public sealed class WorkerAwayTests
         for (var i = 0; i < 4; i++)
             await _clock.WaitAsync();
         // The clock ends no wait: only the stop can.
-        await worker.StopAsync(CancellationToken.None).WaitAsync(Soon);
+        await Stop(worker);
         Assert.True(worker.ExecuteTask!.IsCompletedSuccessfully);
     }
 
     [Fact]
-    public async Task Four_loops_say_once_that_it_is_away_and_once_that_it_is_back()
+    public async Task A_long_outage_is_said_at_once_then_once_a_minute_and_its_end_once()
     {
         var away = true;
         using var worker = Worker(new(), _ => Volatile.Read(ref away) ? throw Away : Task.FromResult(false));
         await worker.StartAsync(CancellationToken.None);
-        for (var i = 0; i < 40; i++)
-            (await _clock.WaitAsync()).End();
+        // Ten minutes: every five seconds all four loops try again.
+        var waits = await Round(4);
+        for (var i = 0; i < 120; i++)
+        {
+            _clock.Go(TimeSpan.FromSeconds(5));
+            waits.ForEach(wait => wait.End());
+            waits = await Round(4);
+        }
+
         Volatile.Write(ref away, false);
+        waits.ForEach(wait => wait.End());
+        await Round(4);
+        await Stop(worker);
+        Assert.Equal(
+            [Trouble("NpgsqlException", 1, 4, 1), .. Enumerable.Repeat(Trouble("NpgsqlException", 4, 4, 48), 10), Again(3)],
+            _log.Said);
+        Assert.All(_log.All.SkipLast(1), line => Assert.Equal((LogLevel.Error, (Exception?)Away), (line.Level, line.Problem)));
+        Assert.Equal(LogLevel.Information, _log.All[^1].Level);
+    }
+
+    [Fact]
+    public async Task One_loop_that_keeps_failing_alone_is_said_as_that_and_nothing_says_it_is_over()
+    {
+        var broken = true;
+        var full = new PostgresException("could not extend file", "ERROR", "ERROR", "53100");
+        using var worker = Worker(new(), careful => careful && Volatile.Read(ref broken) ? throw full : Task.FromResult(false));
+        await worker.StartAsync(CancellationToken.None);
+        var waits = await Round(4);
+        for (var i = 0; i < 120; i++)
+        {
+            _clock.Go(TimeSpan.FromSeconds(5));
+            waits.ForEach(wait => wait.End());
+            waits = await Round(4);
+        }
+
+        var first = Trouble("PostgresException: 53100", 1, 4, 1);
+        var later = Trouble("PostgresException: 53100", 1, 4, 12);
+        Assert.Equal([first, .. Enumerable.Repeat(later, 10)], _log.Said);
+        Assert.All(_log.All, line => Assert.Equal((LogLevel.Error, (Exception?)full), (line.Level, line.Problem)));
+
+        Volatile.Write(ref broken, false);
+        waits.ForEach(wait => wait.End());
+        await Round(4);
+        await Stop(worker);
+        Assert.Equal(Again(0), _log.Said[^1]);
+        Assert.Equal(12, _log.Said.Length);
+    }
+
+    [Fact]
+    public async Task A_new_kind_of_cause_is_said_at_once_and_two_that_take_turns_do_not_fill_the_log()
+    {
+        Exception[] causes =
+        [
+            Away,
+            new PostgresException("disk full", "ERROR", "ERROR", "53100"),
+            new PostgresException("statement timeout", "ERROR", "ERROR", "57014"),
+        ];
+        var now = 0;
+        using var worker = Worker(new() { Loops = 1 }, _ => throw causes[Volatile.Read(ref now)]);
+        await worker.StartAsync(CancellationToken.None);
+        var wait = await _clock.WaitAsync();
+
+        async Task Fail(int cause)
+        {
+            Volatile.Write(ref now, cause);
+            wait.End();
+            wait = await _clock.WaitAsync();
+        }
+
+        await Fail(0);
+        await Fail(1);
+        Assert.Equal([Trouble("NpgsqlException", 1, 1, 1), Trouble("PostgresException: 53100", 1, 1, 2)], _log.Said);
+        Assert.Same(causes[1], _log.All[^1].Problem);
         for (var i = 0; i < 40; i++)
-            (await _clock.WaitAsync()).End();
-        await worker.StopAsync(CancellationToken.None);
-        Assert.Equal(["the database did not answer", "the database answers again"], _log.Said);
+            await Fail(i % 2);
+        Assert.Equal(2, _log.Said.Length);
+        await Fail(2);
+        Assert.Equal(Trouble("PostgresException: 57014", 1, 1, 41), _log.Said[^1]);
+        Assert.Same(causes[2], _log.All[^1].Problem);
+        // A minute later the line says what is wrong now, although that kind was said before.
+        _clock.Go(Minute);
+        await Fail(0);
+        Assert.Equal(Trouble("NpgsqlException", 1, 1, 1), _log.Said[^1]);
+        Assert.Same(Away, _log.All[^1].Problem);
+        await Stop(worker);
+        Assert.Equal(4, _log.Said.Length);
+    }
+
+    [Fact]
+    public async Task A_try_that_began_before_the_trouble_does_not_say_it_is_over()
+    {
+        var tries = new Tries();
+        using var worker = Worker(new() { Loops = 2 }, tries.Begin);
+        await worker.StartAsync(CancellationToken.None);
+        var first = await tries.NextAsync();
+        var slow = await tries.NextAsync();
+        first.SetException(Away);
+        await _clock.WaitAsync();
+        slow.SetResult(false);
+        await _clock.WaitAsync();
+        await Stop(worker);
+        Assert.Equal([Trouble("NpgsqlException", 1, 2, 1)], _log.Said);
     }
 
     [Fact]
     public async Task A_try_that_began_before_the_database_was_back_does_not_say_it_is_away_again()
     {
-        var tries = Channel.CreateUnbounded<(bool Careful, TaskCompletionSource<bool> End)>();
-        using var worker = Worker(new() { Loops = 2 }, careful =>
-        {
-            var end = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            tries.Writer.TryWrite((careful, end));
-            return end.Task;
-        });
+        var tries = new Tries();
+        using var worker = Worker(new() { Loops = 2 }, tries.Begin);
         await worker.StartAsync(CancellationToken.None);
-        var first = await tries.Reader.ReadAsync().AsTask().WaitAsync(Soon);
-        var slow = await tries.Reader.ReadAsync().AsTask().WaitAsync(Soon);
-        first.End.SetException(Away);
+        var first = await tries.NextAsync();
+        var slow = await tries.NextAsync();
+        first.SetException(Away);
         (await _clock.WaitAsync()).End();
-        (await tries.Reader.ReadAsync().AsTask().WaitAsync(Soon)).End.SetResult(false);
+        (await tries.NextAsync()).SetResult(false);
         await _clock.WaitAsync();
         // The other loop was still waiting for its connection all that time, and only now gives up.
-        slow.End.SetException(Away);
+        slow.SetException(Away);
+        var wait = await _clock.WaitAsync();
+        Assert.Equal([Trouble("NpgsqlException", 1, 2, 1), Again(0)], _log.Said);
+        // Its next try began after the database was back: if that fails too, it is said.
+        wait.End();
+        (await tries.NextAsync()).SetException(Away);
         await _clock.WaitAsync();
-        await worker.StopAsync(CancellationToken.None);
-        Assert.Equal(["the database did not answer", "the database answers again"], _log.Said);
+        await Stop(worker);
+        Assert.Equal(Trouble("NpgsqlException", 1, 2, 1), _log.Said[^1]);
+        Assert.Equal(3, _log.Said.Length);
+    }
+
+    [Theory]
+    [InlineData(4_999)]
+    [InlineData(5_000)]
+    [InlineData(60_000)]
+    public async Task With_a_long_pause_it_waits_between_one_and_two_pauses_while_away(int pause)
+    {
+        using var worker = Worker(new() { Loops = 1, Pause = TimeSpan.FromMilliseconds(pause) }, _ => throw Away);
+        await worker.StartAsync(CancellationToken.None);
+        for (var i = 0; i < 20; i++)
+        {
+            var wait = await _clock.WaitAsync();
+            Assert.InRange(wait.Length.TotalMilliseconds, pause, 2 * pause);
+            wait.End();
+        }
+
+        await Stop(worker);
     }
 
     [Fact]
@@ -139,24 +258,66 @@ public sealed class WorkerAwayTests
     /// <summary>A worker that never comes near a database: what a try does is said here.</summary>
     EventWorker Worker(WorkerSettings settings, Func<bool, Task<bool>> work) => new(null!, null!, new Ledger(), settings, _log, _clock) { Work = work };
 
+    static string Trouble(string cause, int failing, int loops, int tries) =>
+        $"trouble with the database ({cause}): {failing} of {loops} loops failed their last try, {tries} tries failed since the last line";
+
+    static string Again(int tries) => $"the database answers again: no loop is failing, {tries} tries failed since the last line";
+
+    static Task Stop(EventWorker worker) => worker.StopAsync(CancellationToken.None).WaitAsync(Soon);
+
+    /// <summary>The next wait of so many loops.</summary>
+    async Task<List<HeldClock.Wait>> Round(int loops)
+    {
+        var waits = new List<HeldClock.Wait>();
+        for (var i = 0; i < loops; i++)
+            waits.Add(await _clock.WaitAsync());
+        return waits;
+    }
+
+    /// <summary>Tries that end only when the test says how.</summary>
+    sealed class Tries
+    {
+        readonly Channel<TaskCompletionSource<bool>> _begun = Channel.CreateUnbounded<TaskCompletionSource<bool>>();
+
+        public Task<bool> Begin(bool careful)
+        {
+            var end = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _begun.Writer.TryWrite(end);
+            return end.Task;
+        }
+
+        public Task<TaskCompletionSource<bool>> NextAsync() => _begun.Reader.ReadAsync().AsTask().WaitAsync(Soon);
+    }
+
     sealed class Lines : ILogger<EventWorker>
     {
-        readonly ConcurrentQueue<string> _said = new();
+        readonly ConcurrentQueue<(LogLevel Level, string Text, Exception? Problem)> _lines = new();
 
-        public string[] Said => [.. _said];
+        public (LogLevel Level, string Text, Exception? Problem)[] All => [.. _lines];
+
+        public string[] Said => [.. _lines.Select(line => line.Text)];
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            _said.Enqueue(formatter(state, exception));
+            _lines.Enqueue((logLevel, formatter(state, exception), exception));
     }
 
     /// <summary>A clock on which a wait ends only when the test says so.</summary>
     sealed class HeldClock : TimeProvider
     {
         readonly Channel<Wait> _waits = Channel.CreateUnbounded<Wait>();
+
+        long _now;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => Interlocked.Read(ref _now);
+
+        /// <summary>Time passes. No wait ends by that.</summary>
+        public void Go(TimeSpan time) => Interlocked.Add(ref _now, time.Ticks);
 
         /// <summary>The next wait that somebody has begun.</summary>
         public Task<Wait> WaitAsync() => _waits.Reader.ReadAsync().AsTask().WaitAsync(Soon);

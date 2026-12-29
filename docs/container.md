@@ -128,9 +128,12 @@ Each line on the standard output is one JSON object with `LogLevel`, `Category`,
 signature or secret of a feed is in any of them, no token, and no password, unless `PLATFORM_DATABASE` itself is not written as
 it should be: then Npgsql's message can repeat a word of it.
 
-While the database does not answer, each loop of the worker waits longer after each try: twice as long, up to the longer of
-`PLATFORM_PAUSE_MS` and `PLATFORM_TROUBLE_DELAY_MS` (5 seconds as they are), and by chance anything down to half of that. That
-the database did not answer is said once, and so is that it answers again.
+While tries at the database fail, each loop of the worker waits longer after each one: twice as long, up to the longer of
+`PLATFORM_TROUBLE_DELAY_MS` and twice `PLATFORM_PAUSE_MS` (5 seconds as they are), and by chance anything down to half of that.
+With a pause at or above the trouble delay, it so waits between one and two pauses. The first failure is said at once, and so
+is each new kind of cause (exception and SQLSTATE); otherwise a line comes once a minute, with the cause as it is then, how
+many loops fail, and how many tries failed since the last line. That the database answers again is said only when every loop
+that failed has got through since: one loop that keeps failing alone is said as 1 of them until it gets through.
 
 ## How it is made
 

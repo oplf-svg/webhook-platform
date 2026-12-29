@@ -1,0 +1,66 @@
+using Microsoft.Extensions.Logging;
+using Npgsql;
+
+namespace Platform.Data;
+
+/// <summary>
+/// What the loops of one worker say together while their tries end in trouble. Said at once: the first failure, and a kind of
+/// cause (exception and SQLSTATE) that has not been said since the trouble began. Otherwise once a minute, with the cause as
+/// it is then. It is over only when every loop that failed has got through since; one loop that keeps failing while the others
+/// get through is said as 1 of them, for as long as it lasts.
+/// </summary>
+sealed partial class Outage(ILogger log, TimeProvider clock, int loops)
+{
+    static readonly TimeSpan Again = TimeSpan.FromMinutes(1);
+
+    readonly Lock _lock = new();
+    readonly HashSet<object> _failing = [];
+    readonly HashSet<string> _said = [];
+    long _last;
+    int _tries;
+    int _over;
+
+    /// <summary>To be asked before a try, and given back if the try fails.</summary>
+    public int Before() => Volatile.Read(ref _over);
+
+    /// <param name="loop">Which loop it was.</param>
+    /// <param name="before">What <see cref="Before"/> said when the try began.</param>
+    /// <param name="first">Whether the try before this one, of the same loop, got through.</param>
+    public void Failed(object loop, int before, bool first, Exception problem)
+    {
+        lock (_lock)
+        {
+            // It began before the trouble was over, and says nothing new. Only once: the next try of this loop counts.
+            if (first && before != _over)
+                return;
+            _failing.Add(loop);
+            _tries++;
+            var cause = problem is PostgresException { SqlState: var code } ? $"{problem.GetType().Name}: {code}" : problem.GetType().Name;
+            if (!_said.Add(cause) && clock.GetElapsedTime(_last) < Again)
+                return;
+            Trouble(log, problem, cause, _failing.Count, loops, _tries);
+            _last = clock.GetTimestamp();
+            _tries = 0;
+        }
+    }
+
+    public void GotThrough(object loop)
+    {
+        lock (_lock)
+        {
+            // A loop that did not fail proves nothing: its try may have begun before the trouble.
+            if (!_failing.Remove(loop) || _failing.Count > 0)
+                return;
+            Over(log, _tries);
+            _said.Clear();
+            _tries = 0;
+            _over++;
+        }
+    }
+
+    [LoggerMessage(LogLevel.Error, "trouble with the database ({Cause}): {Failing} of {Loops} loops failed their last try, {Tries} tries failed since the last line")]
+    static partial void Trouble(ILogger log, Exception problem, string cause, int failing, int loops, int tries);
+
+    [LoggerMessage(LogLevel.Information, "the database answers again: no loop is failing, {Tries} tries failed since the last line")]
+    static partial void Over(ILogger log, int tries);
+}
