@@ -130,8 +130,9 @@ signature or secret of a feed is in any of them, no token, and no password, unle
 it should be: then Npgsql's message can repeat a word of it.
 
 An event whose work met trouble with the database waits between one and two times `PLATFORM_TROUBLE_DELAY_MS`, then twice as
-long each time it meets trouble again, up to 32 times that (between 160 and 320 seconds as it is). The process counts this for
-itself, so a new start begins with the short wait. At the seventh time in a row one line says `trouble with the database 7 times
+long each time it meets trouble again, up to 8 times that (between 40 and 80 seconds as it is, so that several tries fit into the
+ten minutes that a deploy's arrival test waits). The process counts this for itself: after a new start an event still waits
+until the time that is stored for it, and only the count begins again, so the wait after that one is short. At the seventh time in a row one line says `trouble with the database 7 times
 in a row`, with the feed and the event. Nothing sets such an event aside.
 
 While tries at the database fail, each loop of the worker waits longer after each one: twice as long, up to the longer of

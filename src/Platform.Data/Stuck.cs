@@ -9,10 +9,19 @@ namespace Platform.Data;
 /// </summary>
 public sealed partial class Stuck(ILogger log)
 {
-    /// <summary>So many in a row are said, once. By then an event has waited between 5 and 11 minutes, as the settings are.</summary>
+    /// <summary>So many in a row are said, once. By then an event has waited between 2.5 and 5 minutes, as the settings are.</summary>
     public const int SaidAt = 7;
 
+    /// <summary>
+    /// An entry can be left over, when another process finishes its event, or when the answer to a finished one is lost and so
+    /// is the give-back. So there are never more than these: then all are forgotten, and each begins again with a short wait.
+    /// </summary>
+    public const int Most = 10_000;
+
     readonly ConcurrentDictionary<(string Feed, string EventId), int> _tries = new();
+
+    /// <summary>How many events are remembered.</summary>
+    public int Count => _tries.Count;
 
     /// <summary>What was counted for this event, which is then forgotten: whatever is not trouble starts over.</summary>
     public int Take(string feed, string eventId) => _tries.TryRemove((feed, eventId), out var tries) ? tries : 0;
@@ -21,6 +30,8 @@ public sealed partial class Stuck(ILogger log)
     public int Again(string feed, string eventId, int before)
     {
         var tries = before + 1;
+        if (_tries.Count >= Most)
+            _tries.Clear();
         _tries[(feed, eventId)] = tries;
         if (tries == SaidAt)
             StillStuck(log, feed, eventId, tries);

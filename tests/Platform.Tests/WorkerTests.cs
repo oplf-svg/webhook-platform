@@ -173,17 +173,57 @@ public sealed class WorkerTests(TestDatabase database) : IClassFixture<TestDatab
         await using var transaction = await connection.BeginTransactionAsync();
         await using var hold = new NpgsqlCommand("select 1 from totals for update", connection, transaction);
         await hold.ExecuteNonQueryAsync();
-        // Its own worker, with waits long enough that a slow machine cannot blur them.
-        using var worker = new EventWorker(_source, _inbox, new Ledger(), _settings with { TroubleDelay = TimeSpan.FromSeconds(5) }, NullLogger<EventWorker>.Instance);
+        // Its own worker: without chance, and with waits long enough that a slow machine cannot blur them.
+        using var worker = new EventWorker(_source, _inbox, new Ledger(), _settings with { TroubleDelay = TimeSpan.FromSeconds(5), Chance = () => 0 }, NullLogger<EventWorker>.Instance);
         for (var i = 0; i < 3; i++)
         {
             await database.RunAsync("update inbox set due_at = now() where event_id = 'e1'");
             Assert.True(await worker.WorkOnceAsync(careful: true));
         }
 
-        // The third wait is 20 to 40 seconds. Without the count it would be 5 to 10.
-        Assert.True(await database.AskAsync<bool>("select due_at - now() > interval '12 seconds' from inbox where event_id = 'e1'"));
+        // The third wait is 20 seconds, the second 10 and the fourth 40.
+        Assert.True(await database.AskAsync<bool>("select due_at - now() between interval '15 seconds' and interval '20 seconds' from inbox where event_id = 'e1'"));
         Assert.Equal("waiting 0 trouble with the database: 55P03", await Row("e1"));
+    }
+
+    [Fact]
+    public async Task What_gets_through_is_not_remembered()
+    {
+        await Store("e0", Sender.Order("N-0"));
+        Assert.True(await _worker.WorkOnceAsync(careful: true));
+        await Store("e1", Sender.Order("N-1"));
+        await using (var connection = await database.Outside.OpenConnectionAsync())
+        await using (var transaction = await connection.BeginTransactionAsync())
+        {
+            await using var hold = new NpgsqlCommand("select 1 from totals for update", connection, transaction);
+            await hold.ExecuteNonQueryAsync();
+            Assert.True(await _worker.WorkOnceAsync(careful: true));
+        }
+
+        Assert.Equal(1, _worker.Remembered);
+        await database.RunAsync("update inbox set due_at = now() where event_id = 'e1'");
+        Assert.True(await _worker.WorkOnceAsync(careful: true));
+        Assert.Equal("done 1 -", await Row("e1"));
+        Assert.Equal(0, _worker.Remembered);
+    }
+
+    [Fact]
+    public async Task What_is_no_longer_ours_to_give_back_is_not_remembered()
+    {
+        await Store("e0", Sender.Order("N-0"));
+        Assert.True(await _worker.WorkOnceAsync(careful: true));
+        await Store("e1", Sender.Order("N-1"));
+        await using var connection = await database.Outside.OpenConnectionAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using var hold = new NpgsqlCommand("select 1 from totals for update", connection, transaction);
+        await hold.ExecuteNonQueryAsync();
+        var work = _worker.WorkOnceAsync(careful: true);
+        // As if another had finished it. This waits for the row, which the worker holds with its mark, and so comes before the
+        // worker can give the event back.
+        await Task.Delay(500);
+        await database.RunAsync("update inbox set state = 'done', token = null where event_id = 'e1'");
+        Assert.True(await work);
+        Assert.Equal(0, _worker.Remembered);
     }
 
     [Theory]
@@ -199,7 +239,7 @@ public sealed class WorkerTests(TestDatabase database) : IClassFixture<TestDatab
     [InlineData("42501", false)]
     [InlineData("28P01", false)]
     [InlineData("23514", false)]
-    [InlineData("25P03", false)]
+    [InlineData("25P03", true)]
     [InlineData("22001", false)]
     public void Trouble_goes_away_and_a_mistake_does_not(string code, bool trouble) =>
         Assert.Equal(trouble, Trouble.Is(new PostgresException("", "ERROR", "ERROR", code)));
@@ -243,10 +283,10 @@ public sealed class StuckTests
     readonly List<(LogLevel Level, string Text)> _said = [];
 
     [Fact]
-    public void Its_wait_doubles_from_the_first_up_to_32_times_that()
+    public void Its_wait_doubles_from_the_first_up_to_8_times_that()
     {
         var settings = new WorkerSettings { TroubleDelay = TimeSpan.FromSeconds(5) };
-        foreach (var (tries, shortest) in new[] { (1, 5), (2, 10), (3, 20), (6, 160), (7, 160), (1000, 160) })
+        foreach (var (tries, shortest) in new[] { (1, 5), (2, 10), (3, 20), (4, 40), (5, 40), (7, 40), (1000, 40) })
             Assert.All(Enumerable.Range(0, 100), _ => Assert.InRange(settings.DelayAfterTrouble(tries).TotalSeconds, shortest, 2 * shortest));
     }
 
@@ -264,8 +304,19 @@ public sealed class StuckTests
     }
 
     [Fact]
-    public void A_transaction_that_took_too_long_is_trouble() =>
-        Assert.True(Trouble.Is(new PostgresException("", "FATAL", "FATAL", "25P04")));
+    public void It_does_not_remember_without_end()
+    {
+        var stuck = new Stuck(new Lines(_said));
+        for (var i = 0; i <= Stuck.Most; i++)
+            stuck.Again("north-web", $"e{i}", 0);
+        Assert.InRange(stuck.Count, 1, Stuck.Most);
+    }
+
+    [Theory]
+    [InlineData("25P03")]
+    [InlineData("25P04")]
+    public void A_transaction_that_the_database_ended_for_its_time_is_trouble(string code) =>
+        Assert.True(Trouble.Is(new PostgresException("", "FATAL", "FATAL", code)));
 
     sealed class Lines(List<(LogLevel, string)> said) : ILogger
     {
