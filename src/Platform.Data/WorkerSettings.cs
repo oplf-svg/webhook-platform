@@ -28,6 +28,18 @@ public sealed record WorkerSettings
     /// <summary>Up to twice as long, and never the same, so that not all of them come back at the same moment.</summary>
     public TimeSpan DelayAfterTrouble() => TroubleDelay * (1 + Random.Shared.NextDouble());
 
+    /// <summary>
+    /// How long a loop waits after so many tries in a row that found the database away: twice as long each time, up to the longer
+    /// of <see cref="TroubleDelay"/> and two of <see cref="Pause"/>, and somewhere in the upper half of that, so that not all come
+    /// back at the same moment. So it never asks more often than with nothing to do.
+    /// </summary>
+    public TimeSpan DelayWhileAway(int failed)
+    {
+        var longest = Math.Max(Pause.Ticks * 2, TroubleDelay.Ticks);
+        var window = Math.Min(longest, Pause.Ticks * Math.Pow(2, Math.Clamp(failed, 1, 30)));
+        return TimeSpan.FromTicks((long)(window * (0.5 + Random.Shared.NextDouble() / 2)));
+    }
+
     public TimeSpan DelayAfter(int attempt) => FirstDelay * Math.Pow(2, Math.Clamp(attempt, 1, 12) - 1);
 
     public static WorkerSettings Read(IConfiguration configuration)

@@ -6,8 +6,15 @@ using Platform.Core;
 namespace Platform.Data;
 
 /// <summary>Takes events from the inbox and makes their effect, each exactly once.</summary>
-public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Ledger ledger, WorkerSettings settings, ILogger<EventWorker> log) : BackgroundService
+public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Ledger ledger, WorkerSettings settings, ILogger<EventWorker> log, TimeProvider? clock = null) : BackgroundService
 {
+    readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    // One for all loops.
+    readonly Outage _outage = new(log, clock ?? TimeProvider.System, settings.Loops);
+
+    /// <summary>What a loop does between two waits, instead of <see cref="WorkOnceAsync"/>. For the tests.</summary>
+    internal Func<bool, Task<bool>>? Work { get; init; }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
@@ -20,31 +27,37 @@ public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Le
     {
         try
         {
+            // How many tries of this loop in a row found the database away.
+            var failed = 0;
+            var loop = new object();
             // Asked to stop, a loop finishes the event it has and takes no other one.
             while (!stop.IsCancellationRequested)
             {
-                if (!await TryWorkOnceAsync(careful))
-                    await Task.Delay(settings.Pause, stop.Token).ContinueWith(_ => { }, TaskScheduler.Default);
+                var before = _outage.Before();
+                TimeSpan wait;
+                try
+                {
+                    var worked = await (Work ?? WorkOnceAsync)(careful);
+                    failed = 0;
+                    _outage.GotThrough(loop);
+                    if (worked)
+                        continue;
+                    wait = settings.Pause;
+                }
+                catch (Exception problem) when (Trouble.Is(problem))
+                {
+                    // Nothing is lost: what was claimed comes back by itself when its time is over.
+                    _outage.Failed(loop, before, failed == 0, problem);
+                    wait = settings.DelayWhileAway(++failed);
+                }
+
+                await Task.Delay(wait, _clock, stop.Token).ContinueWith(_ => { }, TaskScheduler.Default);
             }
         }
         finally
         {
             // A loop that breaks takes the others with it. The process ends and says so, instead of going on with less.
             await stop.CancelAsync();
-        }
-    }
-
-    async Task<bool> TryWorkOnceAsync(bool careful)
-    {
-        try
-        {
-            return await WorkOnceAsync(careful);
-        }
-        catch (Exception problem) when (Trouble.Is(problem))
-        {
-            // Nothing is lost: what was claimed comes back by itself when its time is over.
-            NoDatabase(log, problem);
-            return false;
         }
     }
 
@@ -139,7 +152,4 @@ public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Le
 
     [LoggerMessage(LogLevel.Error, "{Feed} {Event}: attempt {Attempt} failed")]
     static partial void Failed(ILogger log, string feed, string @event, int attempt, Exception problem);
-
-    [LoggerMessage(LogLevel.Error, "the database did not answer")]
-    static partial void NoDatabase(ILogger log, Exception problem);
 }

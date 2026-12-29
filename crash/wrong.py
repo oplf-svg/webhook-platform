@@ -71,6 +71,7 @@ def wrong_code():
     receiver, api, worker = "src/Platform.Api/Receiver.cs", "src/Platform.Api/Api.cs", "src/Platform.Data/EventWorker.cs"
     settings, database, ledger = "src/Platform.Data/WorkerSettings.cs", "src/Platform.Data/Database.cs", "src/Platform.Data/Ledger.cs"
     tokens, roles = "src/Platform.Data/EntraTokens.cs", "src/Platform.Data/Roles.cs"
+    outage = "src/Platform.Data/Outage.cs"
     lost = "src/Platform.Data/Lost.cs"
     aws, dynamo, aws_settings, store = "src/Platform.Receiving/Receiver.cs", "src/Platform.Lambda/Dynamo.cs", "src/Platform.Lambda/Settings.cs", "src/Platform.Receiving/Store.cs"
     healer = "src/Platform.Healer/Healer.cs"
@@ -207,9 +208,23 @@ def wrong_code():
                ('code[..2] is "08" or "53" or "57" or "58" || code is "40001" or "40P01" or "55P03" or "55006"', "code.Length > 0"), steps="test_17"),
         change("work.nothing_is_trouble", "An outage ends the worker and counts against its events", (quick, steps), "src/Platform.Data/Trouble.cs",
                ('code[..2] is "08" or "53" or "57" or "58" || code is "40001" or "40P01" or "55P03" or "55006"', "code.Length == 0"), steps="test_11"),
+        change("work.asks_as_often_while_away", "A database that is away is asked as often as ever", (quick,), worker, ("DelayWhileAway(++failed)", "DelayWhileAway(Math.Min(++failed, 1))")),
+        change("work.waits_without_limit", "The waits for a database that is away grow without limit", (quick,), settings, ("Math.Min(longest, Pause.Ticks", "Math.Max(longest, Pause.Ticks")),
+        change("work.never_starts_over", "After the database is back, the next trouble waits as long as the last", (quick,), worker, ("                    failed = 0;\n", "")),
+        change("work.away_at_every_try", "That the database is away is said at every try", (quick,), outage, ("clock.GetElapsedTime(_last) < Again", "clock.GetElapsedTime(_last) < TimeSpan.Zero")),
+        change("work.a_late_try_says_away", "A try from before the database came back says it is away again", (quick,), outage, ("if (first && before != _over)", "if (first && before > _over)")),
+        change("work.away_is_said_only_once", "A database that stays away is said once and never again", (quick,), outage, ("clock.GetElapsedTime(_last) < Again", "clock.GetElapsedTime(_last) < TimeSpan.MaxValue")),
+        change("work.new_cause_waits", "A new kind of trouble waits its turn like the old one", (quick,), outage, ('!_said.Add(cause)', '!_said.Add("any")')),
+        change("work.causes_take_turns", "Two causes that take turns are said at every turn", (quick,), outage, ("_last = clock.GetTimestamp();", "_last = clock.GetTimestamp();\n            _said.IntersectWith([cause]);")),
+        change("work.one_loop_says_all_is_well", "A loop that gets through says it is over while another still fails", (quick,), outage, ("if (!_failing.Remove(loop) || _failing.Count > 0)", "if (!_failing.Remove(loop) && _said.Count == 0)")),
+        change("work.trouble_without_its_cause", "The line about trouble comes without the exception", (quick,), outage, ("Trouble(log, problem, cause", "Trouble(log, null!, cause")),
+        change("work.trouble_said_quietly", "Trouble with the database is only a warning", (quick,), outage, ('LogLevel.Error, "trouble with', 'LogLevel.Warning, "trouble with')),
+        change("work.counts_from_the_start", "The tries of earlier lines are counted again", (quick,), outage, ("_last = clock.GetTimestamp();\n            _tries = 0;", "_last = clock.GetTimestamp();")),
+        change("work.away_asks_more_than_idle", "With a long pause, a database that is away is asked more often than an empty queue", (quick,), settings, ("Pause.Ticks * 2, TroubleDelay", "Pause.Ticks, TroubleDelay")),
+        change("work.waits_through_a_stop", "Asked to stop, it sits out its wait", (quick,), worker, ("Task.Delay(wait, _clock, stop.Token)", "Task.Delay(wait, _clock, CancellationToken.None)")),
         change("work.drops_the_unreadable", "What cannot be understood is marked as done", (quick, steps, storm), worker,
                (unreadable, "            await using var connection = await source.OpenConnectionAsync();\n            await using var transaction = await connection.BeginTransactionAsync();\n"
-                            "            await inbox.FinishAsync(claim, connection, transaction);\n            await transaction.CommitAsync();\n            NoDatabase(log, problem);\n"), steps="test_13"),
+                            "            await inbox.FinishAsync(claim, connection, transaction);\n            await transaction.CommitAsync();\n            Failed(log, claim.Feed, claim.EventId, claim.Attempt, problem);\n"), steps="test_13"),
         change("work.tries_the_unreadable_again", "What cannot be understood is tried again and again", (quick, steps), worker, (unreadable, unreadable.replace("true", "false")), steps="test_13"),
         change("work.tries_the_known_order_again", "An order that is already there is tried again and again", (quick,), worker,
                ('"the order is already there", TimeSpan.Zero, forGood: true', '"the order is already there", TimeSpan.Zero, forGood: false')),
