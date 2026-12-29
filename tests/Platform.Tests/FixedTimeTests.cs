@@ -18,11 +18,11 @@ public class FixedTimeTests
     [Theory]
     [InlineData(typeof(Signature), nameof(Signature.IsRight))]
     [InlineData(typeof(Delivery), nameof(Delivery.IsSignedBy))]
-    public void A_signature_is_compared_in_fixed_time_and_no_other_way(Type type, string method)
+    public void The_check_of_a_signature_calls_FixedTimeEquals_and_no_ordinary_comparison(Type type, string method)
     {
         var calls = Calls(type.GetMethod(method)!).ToList();
         Assert.Contains(calls, called => called.DeclaringType == typeof(CryptographicOperations) && called.Name == nameof(CryptographicOperations.FixedTimeEquals));
-        // Also none beside it: one that stops at the first wrong byte gives the time away, whatever follows it.
+        // Only calls made here are seen, and only these names: not a loop written by hand, nor what another method calls.
         Assert.DoesNotContain(calls, called => called.Name is "SequenceEqual" or "SequenceCompareTo" or "Equals" or "op_Equality" or "op_Inequality" or "Compare" or "CompareOrdinal" or "StartsWith");
     }
 

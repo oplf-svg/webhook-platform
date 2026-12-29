@@ -111,8 +111,8 @@ The store's rules are tested twice, with the same tests: against a store in memo
 
 On AWS and on Google, what is refused is said at most once a minute for each feed and reason, by each copy, with how many there
 were. There is no timer: what is left of a burst is said with the first request after that minute, whatever it asks, and on Cloud
-Run also when the copy is told to stop. **It can still be lost**: with a copy that Lambda takes away before another request has
-come, and with any copy that crashes or is killed. A late line has the time when it was said, not when the refusals came.
+Run also when the copy is told to stop. **It can still be lost**: with a copy that Lambda takes away before a request has come
+after that minute, and with any copy that crashes or is killed. A late line has the time when it was said, not when the refusals came.
 
 ## The same contract on Google
 
