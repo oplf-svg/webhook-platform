@@ -475,6 +475,34 @@ public sealed class LambdaTests : IDisposable
         Assert.DoesNotContain("made-up", _log.ToString(), StringComparison.Ordinal);
     }
 
+    // No timer: a copy on Lambda is frozen between requests. Whatever comes next says what is left.
+
+    [Fact]
+    public async Task The_last_ones_are_said_with_the_next_request_after_a_minute_and_only_once()
+    {
+        var forged = Delivery(Bytes(GitHubEvents.Run()), Encoding.ASCII.GetBytes("another-secret-0123456789-abcdefghijkl"));
+        for (var time = 0; time < 10; time++)
+            await SendAsync(forged);
+        _clock.Pass(TimeSpan.FromSeconds(59));
+        await SendAsync(Live());
+        Assert.Single(Refusals());
+        _clock.Pass(TimeSpan.FromSeconds(1));
+        await SendAsync(Live());
+        await SendAsync(Live());
+        Assert.Equal(2, Refusals().Length);
+        Assert.Contains($"{Feed}: refused 9 since the last line like this, wrong signature", Refusals()[1], StringComparison.Ordinal);
+        // The line with what was left counts as this minute's.
+        await SendAsync(forged);
+        Assert.Equal(2, Refusals().Length);
+        _clock.Pass(TimeSpan.FromMinutes(5));
+        await SendAsync(Live());
+        await SendAsync(Live());
+        Assert.Equal(3, Refusals().Length);
+        Assert.Contains("refused 1 since", Refusals()[2], StringComparison.Ordinal);
+    }
+
+    string[] Refusals() => [.. _log.ToString().Split('\n').Where(line => line.Contains("refused", StringComparison.Ordinal))];
+
     // When DynamoDB cancels one of two writes of the same run.
 
     [Fact]
