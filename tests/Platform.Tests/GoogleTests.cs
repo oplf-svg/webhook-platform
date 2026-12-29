@@ -308,6 +308,16 @@ public sealed class GoogleTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_copy_that_is_stopped_says_the_refusals_it_has_not_said_yet()
+    {
+        for (var time = 0; time < 3; time++)
+            await SendAsync(Delivery(Bytes(GitHubEvents.Run()), secret: Encoding.ASCII.GetBytes("someone-else-s-secret-0123456789-abcdefgh")));
+        Assert.DoesNotContain("refused 2", _log.ToString(), StringComparison.Ordinal);
+        await _app!.StopAsync();
+        Assert.Contains($"{Feed}: refused 2 since the last line like this, wrong signature", _log.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_path_counts_as_it_was_sent_and_a_question_mark_changes_nothing()
     {
         var body = Bytes(GitHubEvents.Run(id: 7));

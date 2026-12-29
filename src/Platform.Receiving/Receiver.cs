@@ -35,13 +35,26 @@ public sealed class Receiver(Place settings, byte[] secret, IStore store, TimePr
     // Stands in for a feed that does not exist, so that asking for one takes as long as a wrong signature.
     readonly byte[] _nobody = RandomNumberGenerator.GetBytes(64);
     readonly Lock _lock = new();
-    readonly Dictionary<string, (int Count, long? Last)> _refused = new(StringComparer.Ordinal);
+    readonly Dictionary<(string Feed, string Reason), (int Count, long? Last)> _refused = [];
     const int Remembered = 4096;
     readonly HashSet<string> _known = new(StringComparer.Ordinal);
     readonly Queue<string> _order = new();
     Task<Snapshot>? _current;
 
     public async Task<Answer> AnswerAsync(Request request, CancellationToken cancel)
+    {
+        // After every request, whatever it was: there is no timer, because Lambda freezes a copy between requests.
+        try
+        {
+            return await ReplyAsync(request, cancel);
+        }
+        finally
+        {
+            SayRefused();
+        }
+    }
+
+    async Task<Answer> ReplyAsync(Request request, CancellationToken cancel)
     {
         if (request.Path == "/live.json")
             return request.Method == "GET" ? await LiveAsync(request) : Answer.Result(405, "only GET");
@@ -168,29 +181,41 @@ public sealed class Receiver(Place settings, byte[] secret, IStore store, TimePr
         }
     }
 
-    /// <summary>Refused, and said at most once a minute for each feed and reason, so that nobody can fill the log.</summary>
+    /// <summary>Refused, and counted for <see cref="SayRefused"/>.</summary>
     Answer Refuse(string feed, int status, string result, string? reason = null)
     {
         // A feed that does not exist is said as such, and not by the name that was sent: names can be made up without end.
-        var key = $"{(feed == settings.Feed ? feed : "a feed that does not exist")}: {reason ?? result}";
-        int? say = null;
+        var key = (feed == settings.Feed ? feed : "a feed that does not exist", reason ?? result);
         lock (_lock)
         {
-            var (count, last) = _refused.GetValueOrDefault(key, (0, null));
-            if (last is not { } then || clock.GetElapsedTime(then) >= Pause)
+            var (count, last) = _refused.GetValueOrDefault(key);
+            _refused[key] = (count + 1, last);
+        }
+
+        return status == 413 ? Answer.Result(status, result, ("connection", "close")) : Answer.Result(status, result);
+    }
+
+    /// <summary>
+    /// Says what was refused, at most once a minute for each feed and reason, so that nobody can fill the log. What is left of
+    /// the last minute waits for the next request. A copy that is taken away says it with <paramref name="all"/>, if it is told
+    /// in time; if not, those are never said.
+    /// </summary>
+    public void SayRefused(bool all = false)
+    {
+        var due = new List<string>();
+        lock (_lock)
+        {
+            foreach (var (key, (count, last)) in _refused.ToArray())
             {
-                say = count + 1;
+                if (count == 0 || (!all && last is { } then && clock.GetElapsedTime(then) < Pause))
+                    continue;
+                due.Add($"{key.Feed}: refused {count} since the last line like this, {key.Reason}");
                 _refused[key] = (0, clock.GetTimestamp());
-            }
-            else
-            {
-                _refused[key] = (count + 1, last);
             }
         }
 
-        if (say is { } number)
-            Say("warning", $"{key[..key.LastIndexOf(':')]}: refused {number} since the last line like this, {reason ?? result}");
-        return status == 413 ? Answer.Result(status, result, ("connection", "close")) : Answer.Result(status, result);
+        foreach (var line in due)
+            Say("warning", line);
     }
 
     void Say(string level, string message)

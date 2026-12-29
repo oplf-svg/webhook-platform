@@ -44,6 +44,8 @@ public static class Server
         var app = builder.Build();
         var ready = new Ready(make, clock ?? TimeProvider.System);
         app.Run(context => AnswerAsync(context, ready));
+        // Cloud Run tells a copy before it takes it away, and then no request comes that would say the refusals that are left.
+        app.Lifetime.ApplicationStopped.Register(() => ready.Made?.SayRefused(all: true));
         return app;
     }
 
@@ -103,6 +105,9 @@ public static class Server
         readonly Lock _lock = new();
         Task<Receiver>? _receiver;
         long _failedAt;
+
+        /// <summary>The receiver, if it has been made.</summary>
+        public Receiver? Made => _receiver is { IsCompletedSuccessfully: true } made ? made.Result : null;
 
         public async Task<Receiver?> GetAsync()
         {
