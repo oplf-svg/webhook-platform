@@ -77,8 +77,9 @@ as long as it takes; every other statement has the platform's few seconds. When 
 `once` (`/app/worker/Platform.Worker.dll once`) counts the claim `once` and only reads, as the look's role
 (`PLATFORM_DATABASE` and `PLATFORM_DATABASE_IDENTITY`, as for `migrate`): for each run, its `seen` against the deliveries of the
 feeds `github-…` that are done and are about it (`db/once.sql`, one statement, so one moment). It writes one line, `once: runs
-checked N, seen==stored N, mismatches N`, and nothing of a run or a delivery. Exit code 0: no mismatch. 1: a mismatch, which means
-that a delivery was worked on twice or lost. One at a time is enough; it does not react to SIGTERM and changes nothing.
+checked N, seen==stored N, mismatches N`, and nothing of a run or a delivery. Exit code 0: at least one run was checked and there is no
+mismatch. 1: a mismatch, which means that a delivery was worked on twice or lost, or there was no run to check, as in a new
+database: a count that checked nothing is not a yes. One at a time is enough; it does not react to SIGTERM and changes nothing.
 
 Any other code means that it broke. The same crash can have another number on another kind of machine, so do not compare it
 with one.

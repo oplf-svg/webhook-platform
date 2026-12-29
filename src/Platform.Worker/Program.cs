@@ -25,14 +25,14 @@ switch (args)
         return 0;
 
     case ["once"]:
-        // As the look, which may read only what the count needs. Red when `once` does not hold.
+        // As the look, which may read only what the count needs. Red when `once` does not hold, and when there was nothing to count.
         await using (var source = Database.Open(Setting, "once"))
         {
             var count = await Once.CountAsync(source, CancellationToken.None);
             await Console.Out.WriteLineAsync($"once: {count}");
             if (count.Holds)
                 return 0;
-            await Console.Error.WriteLineAsync($"once does not hold: {count}.");
+            await Console.Error.WriteLineAsync(count is { Runs: 0, Mismatches: 0 } ? $"once was not checked, there is no run: {count}." : $"once does not hold: {count}.");
             return 1;
         }
 

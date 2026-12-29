@@ -94,6 +94,7 @@ def wrong_code():
         change("lost.never_over", "A run counts as stored before its end is here", (quick,), lost, ('row.Status == "completed"', 'row.Status.Length > 0')),
         change("lost.refusal_is_no_run", "When GitHub refuses, nothing is missing", (quick,), lost, ("if (status < 500)", "if (status < 500 && status > 500)"),
                ('throw new Untold(status == 0 ? "GitHub did not answer." : $"GitHub did not answer, only an error ({status}).");', 'return "{\\"total_count\\":0,\\"workflow_runs\\":[]}"u8.ToArray();')),
+        change("once.nothing_checked_holds", "A count that checked no run says that `once` holds", (quick,), "src/Platform.Data/Once.cs", ("Runs > 0 && ", "")),
         change("lost.empty_is_fine", "A list without any run is nothing to look for", (quick,), lost, ("if (found.Count == 0)", "if (found.Count < 0)")),
         change("lost.part_of_the_list", "A part of GitHub's list is taken for all of it", (quick,), lost, ('return found.Count >= total ? found : throw', 'return found.Count >= 0 ? found : throw')),
         change("lost.believes_the_count", "A count that stops at 1000 is taken for all the runs", (quick,), lost, ("if (total >= Most)\n", "if (total > Most)\n")),
