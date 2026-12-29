@@ -6,8 +6,18 @@ using Platform.Core;
 namespace Platform.Data;
 
 /// <summary>Takes events from the inbox and makes their effect, each exactly once.</summary>
-public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Ledger ledger, WorkerSettings settings, ILogger<EventWorker> log) : BackgroundService
+public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Ledger ledger, WorkerSettings settings, ILogger<EventWorker> log, TimeProvider? clock = null) : BackgroundService
 {
+    readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
+    /// <summary>What a loop does between two waits, instead of <see cref="WorkOnceAsync"/>. For the tests.</summary>
+    internal Func<bool, Task<bool>>? Work { get; init; }
+
+    // One for all loops: whether it has been said that the database is away, and how often it has come back since.
+    readonly Lock _said = new();
+    bool _away;
+    int _returns;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
@@ -20,11 +30,30 @@ public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Le
     {
         try
         {
+            // How many tries of this loop in a row found the database away.
+            var failed = 0;
             // Asked to stop, a loop finishes the event it has and takes no other one.
             while (!stop.IsCancellationRequested)
             {
-                if (!await TryWorkOnceAsync(careful))
-                    await Task.Delay(settings.Pause, stop.Token).ContinueWith(_ => { }, TaskScheduler.Default);
+                var returns = Volatile.Read(ref _returns);
+                TimeSpan wait;
+                try
+                {
+                    var worked = await (Work ?? WorkOnceAsync)(careful);
+                    failed = 0;
+                    Answered();
+                    if (worked)
+                        continue;
+                    wait = settings.Pause;
+                }
+                catch (Exception problem) when (Trouble.Is(problem))
+                {
+                    // Nothing is lost: what was claimed comes back by itself when its time is over.
+                    DidNotAnswer(returns, problem);
+                    wait = settings.DelayWhileAway(++failed);
+                }
+
+                await Task.Delay(wait, _clock, stop.Token).ContinueWith(_ => { }, TaskScheduler.Default);
             }
         }
         finally
@@ -34,17 +63,27 @@ public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Le
         }
     }
 
-    async Task<bool> TryWorkOnceAsync(bool careful)
+    /// <summary>Said once, by the first loop that finds out. A try that began before the database came back says nothing new.</summary>
+    void DidNotAnswer(int returns, Exception problem)
     {
-        try
+        lock (_said)
         {
-            return await WorkOnceAsync(careful);
-        }
-        catch (Exception problem) when (Trouble.Is(problem))
-        {
-            // Nothing is lost: what was claimed comes back by itself when its time is over.
+            if (_away || returns != _returns)
+                return;
+            _away = true;
             NoDatabase(log, problem);
-            return false;
+        }
+    }
+
+    void Answered()
+    {
+        lock (_said)
+        {
+            if (!_away)
+                return;
+            _away = false;
+            _returns++;
+            DatabaseAgain(log);
         }
     }
 
@@ -142,4 +181,7 @@ public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Le
 
     [LoggerMessage(LogLevel.Error, "the database did not answer")]
     static partial void NoDatabase(ILogger log, Exception problem);
+
+    [LoggerMessage(LogLevel.Information, "the database answers again")]
+    static partial void DatabaseAgain(ILogger log);
 }

@@ -128,6 +128,10 @@ Each line on the standard output is one JSON object with `LogLevel`, `Category`,
 signature or secret of a feed is in any of them, no token, and no password, unless `PLATFORM_DATABASE` itself is not written as
 it should be: then Npgsql's message can repeat a word of it.
 
+While the database does not answer, each loop of the worker waits longer after each try: twice as long, up to the longer of
+`PLATFORM_PAUSE_MS` and `PLATFORM_TROUBLE_DELAY_MS` (5 seconds as they are), and by chance anything down to half of that. That
+the database did not answer is said once, and so is that it answers again.
+
 ## How it is made
 
 1. The tests run. The image is made of the very files that they ran against: they are copied, and nothing is run while it is

@@ -205,6 +205,11 @@ def wrong_code():
                ('code[..2] is "08" or "53" or "57" or "58" || code is "40001" or "40P01" or "55P03" or "55006"', "code.Length > 0"), steps="test_17"),
         change("work.nothing_is_trouble", "An outage ends the worker and counts against its events", (quick, steps), "src/Platform.Data/Trouble.cs",
                ('code[..2] is "08" or "53" or "57" or "58" || code is "40001" or "40P01" or "55P03" or "55006"', "code.Length == 0"), steps="test_11"),
+        change("work.asks_as_often_while_away", "A database that is away is asked as often as ever", (quick,), worker, ("DelayWhileAway(++failed)", "DelayWhileAway(Math.Min(++failed, 1))")),
+        change("work.waits_without_limit", "The waits for a database that is away grow without limit", (quick,), settings, ("Math.Min(longest, Pause.Ticks", "Math.Max(longest, Pause.Ticks")),
+        change("work.never_starts_over", "After the database is back, the next trouble waits as long as the last", (quick,), worker, ("                    failed = 0;\n", "")),
+        change("work.away_at_every_try", "That the database is away is said at every try", (quick,), worker, ("if (_away || returns != _returns)", "if (returns != _returns)")),
+        change("work.a_late_try_says_away", "A try from before the database came back says it is away again", (quick,), worker, ("if (_away || returns != _returns)", "if (_away)")),
         change("work.drops_the_unreadable", "What cannot be understood is marked as done", (quick, steps, storm), worker,
                (unreadable, "            await using var connection = await source.OpenConnectionAsync();\n            await using var transaction = await connection.BeginTransactionAsync();\n"
                             "            await inbox.FinishAsync(claim, connection, transaction);\n            await transaction.CommitAsync();\n            NoDatabase(log, problem);\n"), steps="test_13"),
