@@ -402,10 +402,14 @@ def wrong_code():
                ("clock.GetElapsedTime(_current.Result.At) >= (_current.Result.Text is null ? Failed : Fresh)", "_current.IsCompleted")),
         change("live.says_why", "When the database is away, the answer says why", (quick,), "src/Platform.Api/LiveFeed.cs",
                ('            response.Headers.CacheControl = "no-store";\n            return;', '            response.Headers.CacheControl = "no-store";\n            await response.WriteAsync(problem?.Message ?? "");\n            return;')),
+        change("ready.every_time", "Each question about readiness reaches the database, one after the other", (quick,), "src/Platform.Api/Readiness.cs", ("_current.Result.Ready ? Yes : No", "TimeSpan.Zero")),
+        change("ready.not_shared", "Those who ask about readiness at once do not wait for one question", (quick,), "src/Platform.Api/Readiness.cs", ("(_current.IsCompleted && (", "!_current.IsCompleted || ((")),
+        change("ready.no_as_long", "A database that is back is noticed as late as one that is lost", (quick,), "src/Platform.Api/Readiness.cs", ("_current.Result.Ready ? Yes : No", "Yes")),
+        change("ready.yes_for_ever", "A lost database is not noticed: the yes is kept for hours", (quick,), "src/Platform.Api/Readiness.cs", ("TimeSpan.FromSeconds(5);", "TimeSpan.FromHours(5);")),
         # How it is run.
         change("migrate.takes_any_change", "A file of tables may change after it was applied", (quick,), "src/Platform.Data/Migrator.cs", ("else if (known != hash)", "else if (known.Length == 0)")),
         change("ready.without_its_tables", "It says that it is ready without its tables", (quick,), "src/Platform.Data/Inbox.cs", ("select exists (select from inbox)", "select 1")),
-        change("ready.without_a_database", "It says that it is ready without a database", (quick,), api, ("return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);", "return Results.Ok();")),
+        change("ready.without_a_database", "It says that it is ready without a database", (quick,), "src/Platform.Api/Readiness.cs", ("return (false, clock.GetTimestamp());", "return (true, clock.GetTimestamp());")),
         change("build.faults_for_everybody", "The build for production can be killed by a setting", (steps,), "Directory.Build.props",
                ("    <TargetFramework>net10.0</TargetFramework>\n", "    <TargetFramework>net10.0</TargetFramework>\n    <Faults Condition=\"'$(Faults)' == ''\">true</Faults>\n"), steps="production"),
     ]

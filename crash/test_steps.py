@@ -416,7 +416,9 @@ def test_17_a_table_or_a_right_is_missing(world, what, code):
     # Not an outage, so nobody waits for the end of it.
     assert worker.wait(20) == 1
     assert code in worker.log.read_bytes()
-    assert api.alive and not world.is_ready(world.ports[0])
+    # A yes is kept for a moment, so the no comes within a few seconds.
+    wait_until("the API is not ready", lambda: not world.is_ready(world.ports[0]), 20)
+    assert api.alive
 
 
 def test_18_two_channels_use_the_same_number(make_world, sent, make_sender, feeds):
