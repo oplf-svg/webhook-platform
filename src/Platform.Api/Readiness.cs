@@ -32,7 +32,7 @@ public sealed class Readiness(Func<Task> ask, Action<Exception> notReady, TimePr
         return (await question).Ready;
     }
 
-    // It belongs to nobody who waits, so none of them can cancel it for the others. The database ends what takes too long.
+    // It belongs to nobody who waits, so none of them can cancel it for the others. The limits in Database.cs end what takes too long.
     async Task<(bool Ready, long At)> QuestionAsync()
     {
         try
