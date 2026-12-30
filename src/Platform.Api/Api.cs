@@ -73,19 +73,8 @@ public static partial class Api
         if (live is not null)
             app.MapGet("/live.json", live.AnswerAsync);
         app.MapGet("/health/live", () => Results.Ok());
-        app.MapGet("/health/ready", async () =>
-        {
-            try
-            {
-                await inbox.AskAsync();
-                return Results.Ok();
-            }
-            catch (Exception problem) when (problem is NpgsqlException or TimeoutException)
-            {
-                NotReady(app.Logger, problem);
-                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-            }
-        });
+        var ready = new Readiness(inbox.AskAsync, problem => NotReady(app.Logger, problem), app.Services.GetRequiredService<TimeProvider>());
+        app.MapGet("/health/ready", async () => await ready.AskAsync() ? Results.Ok() : Results.StatusCode(StatusCodes.Status503ServiceUnavailable));
         return app;
 
         // Only whole origins of the site, each exactly as a browser sends it.
