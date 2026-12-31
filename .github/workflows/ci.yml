@@ -26,10 +26,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # As on main, so that "same" below compares like with like.
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
           global-json-file: global.json
+          skip-lts-prepass: true
       - run: bash .github/scripts/tests.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: build/image.tar
+          if-no-files-found: error
+          retention-days: 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}
         with:
@@ -37,6 +47,35 @@ jobs:
           path: build/public
           if-no-files-found: ignore
           retention-days: 90
+
+  # What main does before it signs, tried here first: the commit built again, on another machine and in another folder, and its
+  # program files compared with those of the image that the tests made. Much shorter than "wrong", so "ci" waits no longer.
+  same:
+    needs: tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: again
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+        with:
+          global-json-file: again/global.json
+          skip-lts-prepass: true
+      - id: again
+        run: python3 again/.github/scripts/again.py >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+          path: in
+      - run: python3 again/.github/scripts/image_look.py in/image.tar --same "$AGAIN"
+        env:
+          AGAIN: ${{ steps.again.outputs.files }}
 
   # Proves that the tests can fail.
   wrong:
@@ -102,7 +141,7 @@ jobs:
   # edited, so it fails here.
   ci:
     if: ${{ always() }}
-    needs: [blocked-terms, tests, wrong]
+    needs: [blocked-terms, tests, same, wrong]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -113,7 +152,7 @@ jobs:
         run: |
           jq --raw-output 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
           jq --exit-status --arg attempt "$ATTEMPT" '
-            length == 3
+            length == 4
             and all(.[]; .result == "success")
             and ."blocked-terms".outputs.attempt == $attempt
           ' <<< "$RESULTS" > /dev/null

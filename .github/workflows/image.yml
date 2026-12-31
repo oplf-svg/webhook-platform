@@ -29,15 +29,25 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    outputs:
+      tar: ${{ steps.built.outputs.tar }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Only the SDK of global.json and the runtime that came with it, in a folder of their own. The .pdb names the runtime that
+      # the compiler ran on, and the .dll depends on it, so a newer one beside the SDK would give other bytes.
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
           global-json-file: global.json
+          skip-lts-prepass: true
       # As in a pull request: the tests, and then image_try.sh, which leaves build/image.tar.
       - run: bash .github/scripts/tests.sh
+      # An artifact can be overwritten under its name, by any job of this run. look takes only the file with this fingerprint.
+      - id: built
+        run: echo "tar=$(sha256sum build/image.tar | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: image
@@ -52,9 +62,31 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
+  # The same commit once more: on another machine, in another folder, with no right at all. It hands on a fingerprint of each
+  # program file, as an output of the job and not as a file, which another job could overwrite.
+  again:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: {}
+    outputs:
+      files: ${{ steps.again.outputs.files }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: again
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
+        with:
+          global-json-file: again/global.json
+          skip-lts-prepass: true
+      - id: again
+        run: python3 again/.github/scripts/again.py >> "$GITHUB_OUTPUT"
+
   # Looks from outside, on another machine. A hijacked build could write what it likes about itself.
   look:
-    needs: build
+    needs: [build, again]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -71,6 +103,12 @@ jobs:
         with:
           name: image
           path: in
+      - name: The image is the one that was built
+        env:
+          BUILT: ${{ needs.build.outputs.tar }}
+        run: |
+          [ -n "$BUILT" ]
+          echo "$BUILT  in/image.tar" | sha256sum --check --strict
       - run: python3 .github/scripts/test_image_look.py
       - id: look
         run: python3 .github/scripts/image_look.py in/image.tar "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
@@ -83,6 +121,10 @@ jobs:
           path: contents.spdx.json
           if-no-files-found: error
           retention-days: 90
+      # Both builds have to give the same program files, byte for byte. Otherwise nothing is pushed or signed.
+      - run: python3 .github/scripts/image_look.py in/image.tar --same "$AGAIN"
+        env:
+          AGAIN: ${{ needs.again.outputs.files }}
 
   # Takes exactly the file that was looked into. If a later job fails, re-run the failed jobs only: the image is there then,
   # and this job would stop.
