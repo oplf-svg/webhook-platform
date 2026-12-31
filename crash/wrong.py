@@ -478,8 +478,14 @@ class Copy:
 
     def narrow(self, classes, postgres, sql=None):
         """What some classes noticed, or None. None says nothing about the mistake: they may be gone or renamed."""
-        code, text, failed = self.quick(postgres, sql, classes)
-        return self.said_by(failed) if code and failed and "threw in InitializeAsync" not in text else None
+        try:
+            code, text, failed = self.quick(postgres, sql, classes)
+        except ValueError:
+            # SQL that does not run: the whole suite says so.
+            return None
+        only_assertions = bool(failed) and all(reason.lstrip().startswith("Assert.") for _, _, reason in failed)
+        sound = code == 1 and "Errors: 0," in text and "threw in InitializeAsync" not in text
+        return self.said_by(failed) if sound and only_assertions else None
 
     def test(self, group, postgres, steps="", sql=None, classes=()):
         """Runs one group of tests. Returns None if all passed, and otherwise what noticed the mistake."""

@@ -1,7 +1,8 @@
 # What the green runs of the job "wrong" have printed about each planted mistake, so that wrong.py is quicker.
 # A line is: the name of the mistake, the classes of the C# tests that noticed it, and, for a slow one, the seconds it took.
-# The classes are run first and, only if they notice nothing, the whole suite. The seconds only share the mistakes among the
-# jobs. So a line that is missing or out of date costs time and never hides a mistake. A new mistake needs no line here.
+# The classes are run first. If only assertions of their tests fail, the mistake counts as noticed and no other test is run, so
+# a test there that fails by chance would count too. In every other case the whole suite is run and decides. The seconds only
+# share the mistakes among the jobs. A new mistake needs no line here.
 aws.a_line_for_each GoogleTests LambdaTests
 aws.another_copy_s_name LambdaTests
 aws.any_front_door LambdaTests

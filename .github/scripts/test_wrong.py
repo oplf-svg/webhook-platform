@@ -42,8 +42,8 @@ def passed(total):
     return 0, f"=== TEST EXECUTION SUMMARY ===\n   Platform.Tests  Total: {total}, Errors: 0, Failed: 0, Skipped: 0\n"
 
 
-def red(where="InboxTests"):
-    return 1, f"    Platform.Tests.{where}.One_thing [FAIL]\n      Assert.Equal() Failure\n      Stack Trace:\n"
+def red(where="InboxTests", why="Assert.Equal() Failure", errors=0):
+    return 1, f"    Platform.Tests.{where}.One_thing [FAIL]\n      {why}\n      Stack Trace:\n   Platform.Tests  Total: 44, Errors: {errors}, Failed: 1, Skipped: 0\n"
 
 
 class Shares(Loaded):
@@ -122,16 +122,31 @@ class Narrow(Loaded):
             self.ask(passed(0), passed(0))
 
     def test_a_narrow_run_that_did_not_run_as_it_should(self):
-        for what, answer in (("no database", (1, red()[1] + "      threw in InitializeAsync\n")), ("it broke", (134, "Unhandled exception"))):
+        both = red()[1] + red("ApiTests", "System.TimeoutException : The operation has timed out.")[1]
+        for what, answer in (
+            ("no database", (1, red()[1] + "      threw in InitializeAsync\n")),
+            ("it broke", (134, "Unhandled exception")),
+            ("it broke after a test had failed", (134, red()[1])),
+            ("an error outside the tests", red(errors=1)),
+            ("no assertion failed", red(why="System.NullReferenceException : Object reference not set")),
+            ("not only assertions failed", (1, both)),
+        ):
             with self.subTest(what):
                 self.assertEqual(len(self.ask(answer, red())[1]), 2)
+
+    def test_sql_that_does_not_run_in_a_named_class(self):
+        broken = (1, red()[1] + "42601: syntax error\n")
+        # The whole suite decides, as it did before: here it sees the same and says "not valid".
+        with self.assertRaises(ValueError):
+            self.ask(broken, broken, sql=ROOT / "db")
+        self.assertIn("ApiTests", self.ask(broken, red("ApiTests"), sql=ROOT / "db")[0])
 
     def test_no_class_is_named(self):
         self.assertEqual(self.ask(red(), classes=())[1], [[]])
 
     def test_sql_that_does_not_run(self):
         with self.assertRaises(ValueError):
-            self.ask((1, red()[1] + "42601: syntax error\n"), sql=ROOT / "db")
+            self.ask((1, red()[1] + "42601: syntax error\n"), sql=ROOT / "db", classes=())
 
 
 class Unchanged(Loaded):
