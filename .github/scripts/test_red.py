@@ -264,9 +264,13 @@ def flow_problems(name, text):
             need("scripts/" not in run or len(run.strip().splitlines()) == 1, f"{key}: more than a script in one step")
     if name == "ci.yml":
         need(flow["on"] == {"pull_request": {"types": ["opened", "synchronize", "reopened", "edited"]}}, "it starts at something else")
-        need(sorted(flow["jobs"]) == ["blocked-terms", "ci", "tests", "wrong"], "other jobs")
+        need(sorted(flow["jobs"]) == ["blocked-terms", "ci", "same", "tests", "wrong"], "other jobs")
         runs = {key: [step["run"].strip() for step in job["steps"] if "run" in step] for key, job in flow["jobs"].items()}
         need(runs["tests"] == ["bash .github/scripts/tests.sh"], f"tests runs {runs['tests']}")
+        need(runs["same"] == ['python3 again/.github/scripts/again.py >> "$GITHUB_OUTPUT"', 'python3 again/.github/scripts/image_look.py in/image.tar --same "$AGAIN"'], f"same runs {runs['same']}")
+        need(flow["jobs"]["same"].get("needs") == "tests" and "env" not in flow["jobs"]["same"], "the second build does not wait for the tests")
+        need(flow["jobs"]["same"].get("permissions") == {"contents": "read"}, "the second build may do more than read")
+        need([step.get("env") for step in flow["jobs"]["same"]["steps"] if "run" in step] == [None, {"AGAIN": "${{ steps.again.outputs.files }}"}], "the comparison is of something else")
         need(runs["wrong"] == ['bash .github/scripts/wrong.sh "$PART"'], f"wrong runs {runs['wrong']}")
         need(runs["blocked-terms"][-1:] == ['python3 -I "$RUNNER_TEMP/blocked_terms.py"'] and len(runs["blocked-terms"]) == 3, "nobody looks for private terms")
         strategy = flow["jobs"]["wrong"].get("strategy", {}).get("matrix", {})
@@ -278,7 +282,7 @@ def flow_problems(name, text):
         need([step.get("env") for step in flow["jobs"]["tests"]["steps"] if "run" in step] == [None], "settings for the tests")
         check = flow["jobs"]["ci"]
         need(check.get("if") == "${{ always() }}", "the required check can be skipped, and that counts as passed")
-        need(check.get("needs") == ["blocked-terms", "tests", "wrong"], "the required check does not wait for all")
+        need(check.get("needs") == ["blocked-terms", "tests", "same", "wrong"], "the required check does not wait for all")
         need("name" not in check, "the required check has another name")
         steps = [step for step in check["steps"] if "run" in step]
         need(len(check["steps"]) == 1 == len(steps) and steps[0]["env"] == {"RESULTS": "${{ toJSON(needs) }}", "ATTEMPT": "${{ github.run_attempt }}"}, "the required check looks at something else")
@@ -289,12 +293,12 @@ def flow_problems(name, text):
 def decided(run):
     """Runs the step of the required check as GitHub does, for each way in which the other jobs can end."""
     def results(attempt="1", **ends):
-        ends = {"blocked-terms": "success", "tests": "success", "wrong": "success"} | {key.replace("_", "-"): value for key, value in ends.items()}
+        ends = {"blocked-terms": "success", "tests": "success", "same": "success", "wrong": "success"} | {key.replace("_", "-"): value for key, value in ends.items()}
         return {key: {"result": value, "outputs": {"attempt": attempt} if key == "blocked-terms" and attempt else {}} for key, value in ends.items() if value != "missing"}
 
     cases = [("all is well", results(), "1", True), ("all is well at the second attempt", results("2"), "2", True)]
-    cases += [(f"{job} is {end}", results(**{job: end}), "1", False) for job in ("tests", "wrong", "blocked_terms") for end in ("failure", "cancelled", "skipped", "", None, "missing")]
-    cases += [("all have failed", results(tests="failure", wrong="failure", blocked_terms="failure"), "1", False), ("the terms were looked for before the title was edited", results("1"), "2", False),
+    cases += [(f"{job} is {end}", results(**{job: end}), "1", False) for job in ("tests", "same", "wrong", "blocked_terms") for end in ("failure", "cancelled", "skipped", "", None, "missing")]
+    cases += [("all have failed", results(tests="failure", same="failure", wrong="failure", blocked_terms="failure"), "1", False), ("the terms were looked for before the title was edited", results("1"), "2", False),
               ("nobody says when the terms were looked for", results(""), "1", False), ("nothing is known", {}, "1", False), ("no words", "", "1", False)]
     with tempfile.TemporaryDirectory(prefix="red-") as folder:
         script = pathlib.Path(folder, "step.sh")
@@ -464,10 +468,12 @@ class Mistakes(Case):
             "another shell for the tests": (ci, tests, tests + "        shell: bash +e {0}\n"), "a part of the mistakes is missing": (ci, "[1/6, 2/6, 3/6, 4/6, 5/6, 6/6]", "[1/6, 2/6, 3/6, 4/6, 5/6]"), "one part twice": (ci, "[1/6, 2/6, 3/6,", "[1/6, 2/6, 2/6,"),
             "some parts are left out": (ci, "        part: [1/6", "        exclude: [{part: 2/6}]\n        part: [1/6"), "always the same part": (ci, "PART: ${{ matrix.part }}", "PART: 1/6"), "by hand": (ci, "on:\n  pull_request:", "on:\n  workflow_dispatch:\n  pull_request:"),
             "only some files": (ci, "    types: [opened, synchronize, reopened, edited]\n", "    types: [opened, synchronize, reopened, edited]\n    paths: ['src/**']\n"), "not for every push": (ci, "[opened, synchronize, reopened, edited]", "[opened, edited]"),
-            "the check is skipped": (ci, "    if: ${{ always() }}\n    needs:", "    needs:"), "the check only after a success": (ci, "    if: ${{ always() }}\n    needs:", "    if: ${{ success() }}\n    needs:"), "the check does not wait for the mistakes": (ci, "needs: [blocked-terms, tests, wrong]", "needs: [blocked-terms, tests]"),
+            "the check is skipped": (ci, "    if: ${{ always() }}\n    needs:", "    needs:"), "the check only after a success": (ci, "    if: ${{ always() }}\n    needs:", "    if: ${{ success() }}\n    needs:"), "the check does not wait for the mistakes": (ci, "needs: [blocked-terms, tests, same, wrong]", "needs: [blocked-terms, tests, same]"),
+            "the check does not wait for the second build": (ci, "needs: [blocked-terms, tests, same, wrong]", "needs: [blocked-terms, tests, wrong]"),
+            "the difference does not count": (ci, '--same "$AGAIN"\n', '--same "$AGAIN" || true\n'), "no second build": (ci, "  same:\n    needs: tests\n", "  same:\n    if: ${{ false }}\n    needs: tests\n"),
             "the check has another name": (ci, "  ci:\n    if:", "  ci:\n    name: all\n    if:"), "the check is always green": (ci, result, result[:-1] + " || true\n"), "the check says nothing": (ci, "jq --exit-status --arg", "jq --arg"), "the check only says that it is red": (ci, result, result[:-1] + " || echo red\n"),
             "the check does not look": (ci, "        run: |\n          jq --raw-output", "        run: |\n          exit 0\n          jq --raw-output"), "a skipped job is fine": (ci, 'all(.[]; .result == "success")', 'all(.[]; .result == "success" or .result == "skipped")'),
-            "only a failure counts": (ci, 'all(.[]; .result == "success")', 'all(.[]; .result != "failure")'), "any success is enough": (ci, 'all(.[]; .result == "success")', 'any(.[]; .result == "success")'), "a job too few is fine": (ci, "length == 3\n            and ", ""),
+            "only a failure counts": (ci, 'all(.[]; .result == "success")', 'all(.[]; .result != "failure")'), "any success is enough": (ci, 'all(.[]; .result == "success")', 'any(.[]; .result == "success")'), "a job too few is fine": (ci, "length == 4\n            and ", ""),
             "an old look is fine": (ci, '            and ."blocked-terms".outputs.attempt == $attempt\n', ""), "other results": (ci, "RESULTS: ${{ toJSON(needs) }}", "RESULTS: '{}'"), "the check may fail": (ci, "      - name: Fail unless every job succeeded\n", "      - name: Fail unless every job succeeded\n        continue-on-error: true\n"),
             "the look at the night run may fail": (watch, "schedules cloud-labs\n", "schedules cloud-labs || true\n"), "main without the end of the tests": (image, tests, tests[:-1] + " || true\n"),
             "settings for the tests": (ci, tests, tests + "        env:\n          PYTEST_ADDOPTS: --co\n"), "settings for the job of the tests": (ci, "  tests:\n    needs:", "  tests:\n    env:\n      TESTINGPLATFORM_EXITCODE_IGNORE: 2\n    needs:"),

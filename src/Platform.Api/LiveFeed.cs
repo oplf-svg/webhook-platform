@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Platform.Data;
+using static Platform.Api.Log;
 
 namespace Platform.Api;
 
@@ -85,7 +86,4 @@ sealed partial class LiveFeed(Live live, string repository, IReadOnlySet<string>
 
     /// <summary>What was read, or why nothing was: said once in the log for each reading, not for each question.</summary>
     sealed record Snapshot(byte[]? Text, long At, Exception? Problem);
-
-    [LoggerMessage(LogLevel.Error, "the newest runs could not be read")]
-    static partial void NotRead(ILogger log, Exception? problem);
 }

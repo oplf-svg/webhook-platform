@@ -1,7 +1,8 @@
 name: watch
 
-# Each morning, from another repo: whether the night run of cloud-labs is on, has run and was fine. A schedule that GitHub
-# dropped or turned off makes nothing red by itself. No cloud, no secret, and no code of this repo.
+# Each morning. "watch", with code of another repo: whether the night run of cloud-labs is on, has run and was fine. A schedule
+# that GitHub dropped or turned off makes nothing red by itself. "dotnet": whether the .NET that is pinned here has fallen
+# behind a security release. No cloud and no secret.
 on:
   schedule:
     - cron: "41 6 * * *"
@@ -29,3 +30,16 @@ jobs:
           ref: bdccb3ccd7a7d483d99b8ee4c7dc2c5fa676bf14
           persist-credentials: false
       - run: python3 bootstrap/scripts/github_checks.py schedules cloud-labs
+
+  # Red when Microsoft has had a newer security release of .NET 10.0 out for more than 14 days than the one that the Dockerfile
+  # names. Nothing waits for this job, so an urgent fix is not held up.
+  dotnet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 .github/scripts/stale.py

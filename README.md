@@ -59,6 +59,22 @@ From the first run of [image.yml](.github/workflows/image.yml) on, GitHub makes 
 files that the tests ran against, lists what is in it and signs both. [What the container promises](docs/container.md) is tried
 in every pull request: on a disk that cannot be written to, without any right of the system, and without a shell inside.
 
+Anybody can build the program files again and compare, for each image of a commit that has
+[again.py](.github/scripts/again.py). `image.yml` does so itself, on a second machine and in another folder, and publishes and
+signs nothing if one byte of `/app` differs. To do it yourself you need Linux, Docker, Python, and the SDK that
+[global.json](global.json) names with no newer .NET 10 runtime beside it: the `.pdb` files name the runtime that the compiler
+ran on. Clone from GitHub (not a ZIP), check out the commit that the image is tagged with, and run:
+
+```bash
+python3 .github/scripts/again.py
+docker cp "$(docker create ghcr.io/oplf-svg/webhook-platform:$(git rev-parse HEAD))":/app theirs
+diff -r theirs build/image
+```
+
+Each pull request tries the same comparison before anything is merged. GitHub compares two of its own machines in one run; a
+build on other machines or on a later day has not been compared yet. A daily run of [watch.yml](.github/workflows/watch.yml)
+turns red when this .NET is more than 14 days behind a security release.
+
 ## What it does not do yet
 
 - Exactly once holds for what is in this database. Calls to others need an id of their own, and come later.
@@ -68,7 +84,7 @@ in every pull request: on a disk that cannot be written to, without any right of
 
 ## Run the tests
 
-They need the .NET SDK 10.0.4xx, Python 3.12 or newer, Docker, and for the test of the scripts bash, jq and Ruby.
+They need the .NET SDK that [global.json](global.json) names, Python 3.12 or newer, Docker, and for the test of the scripts bash, jq and Ruby.
 
 ```bash
 bash .github/scripts/tests.sh

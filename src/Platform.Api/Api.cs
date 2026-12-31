@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Npgsql;
 using Platform.Core;
 using Platform.Data;
+using static Platform.Api.Log;
 
 namespace Platform.Api;
 
@@ -131,7 +132,4 @@ public static partial class Api
 
     /// <summary>The worker inside, if there is one. Asked for before the app runs: running ends with the app disposed.</summary>
     public static EventWorker? Worker(WebApplication app) => app.Services.GetServices<IHostedService>().OfType<EventWorker>().SingleOrDefault();
-
-    [LoggerMessage(LogLevel.Error, "not ready")]
-    static partial void NotReady(ILogger log, Exception problem);
 }

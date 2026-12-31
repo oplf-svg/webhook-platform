@@ -2,6 +2,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using Platform.Core;
+using static Platform.Data.Log;
 
 namespace Platform.Data;
 
@@ -145,19 +146,4 @@ public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Le
     }
 
     static string Code(Exception problem) => problem is PostgresException { SqlState: var code } ? $": {code}" : "";
-
-    [LoggerMessage(LogLevel.Information, "{Feed} {Event}: done at attempt {Attempt}")]
-    static partial void Done(ILogger log, string feed, string @event, int attempt);
-
-    [LoggerMessage(LogLevel.Warning, "{Feed} {Event}: attempt {Attempt} lost its claim and changed nothing")]
-    static partial void Lost(ILogger log, string feed, string @event, int attempt);
-
-    [LoggerMessage("{Feed} {Event}: attempt {Attempt} ended as {State}: {Reason}")]
-    static partial void GivenBack(ILogger log, LogLevel level, string feed, string @event, int attempt, string state, string reason);
-
-    [LoggerMessage(LogLevel.Error, "{Feed} {Event}: set aside after attempt {Attempt}: {Reason}")]
-    static partial void SetAside(ILogger log, string feed, string @event, int attempt, string reason);
-
-    [LoggerMessage(LogLevel.Error, "{Feed} {Event}: attempt {Attempt} failed")]
-    static partial void Failed(ILogger log, string feed, string @event, int attempt, Exception problem);
 }

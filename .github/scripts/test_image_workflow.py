@@ -28,6 +28,12 @@ def load(text):
     return data
 
 
+SDK_ALONE = {"DOTNET_INSTALL_DIR": "${{ runner.temp }}/dotnet"}
+AGAIN = [{"uses": "actions/checkout", "with": {"persist-credentials": False, "path": "again"}},
+         {"uses": "actions/setup-dotnet", "env": SDK_ALONE, "with": {"global-json-file": "again/global.json", "skip-lts-prepass": True}},
+         {"id": "again", "run": 'python3 again/.github/scripts/again.py >> "$GITHUB_OUTPUT"'}]
+
+
 def problems(text):
     """Everything that has to hold for this workflow. Empty if it does."""
     found = []
@@ -38,10 +44,10 @@ def problems(text):
     need(flow["on"] == {"push": {"branches": ["main"]}}, "it starts on something else than a push to main")
     need(flow["permissions"] == {}, "it does not start from no rights")
     rights = {name: job.get("permissions") for name, job in flow["jobs"].items()}
-    need(rights == {"build": {"contents": "read"}, "look": {"contents": "read"}, "push": {"packages": "write"},
+    need(rights == {"build": {"contents": "read"}, "again": {}, "look": {"contents": "read"}, "push": {"packages": "write"},
                     "attest": {"attestations": "write", "id-token": "write", "packages": "write"}, "check": {"attestations": "read"}}, f"rights: {rights}")
     needs = {name: job.get("needs") for name, job in flow["jobs"].items()}
-    need(needs == {"build": None, "look": "build", "push": "look", "attest": ["look", "push"], "check": ["push", "attest"]}, f"order: {needs}")
+    need(needs == {"build": None, "again": None, "look": ["build", "again"], "push": "look", "attest": ["look", "push"], "check": ["push", "attest"]}, f"order: {needs}")
     for name, job in flow["jobs"].items():
         need(job["runs-on"] == "ubuntu-24.04" and job.get("timeout-minutes", 999) <= 45, f"{name}: the machine or its time")
         need(not {"if", "continue-on-error", "container", "services", "strategy", "environment", "uses", "secrets"} & set(job), f"{name}: a key that is not needed")
@@ -65,11 +71,29 @@ def problems(text):
     need("secrets." not in text and "${{ secrets" not in text, "a secret")
     need(text.count("id-token") == 1, "id-token stands somewhere else too")
     runs = {name: [step["run"].strip() for step in job["steps"] if "run" in step] for name, job in flow["jobs"].items()}
-    need(runs["build"] == ["bash .github/scripts/tests.sh"], f"build runs {runs['build']}")
-    need(runs["look"] == ["python3 .github/scripts/test_image_look.py", 'python3 .github/scripts/image_look.py in/image.tar "$GITHUB_SHA" >> "$GITHUB_OUTPUT"',
+    need(runs["build"] == ["bash .github/scripts/tests.sh", """echo "tar=$(sha256sum build/image.tar | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT\""""], f"build runs {runs['build']}")
+    need(flow["jobs"]["build"].get("outputs") == {"tar": "${{ steps.built.outputs.tar }}"}, "what build hands on")
+    need([step.get("id") for step in flow["jobs"]["build"]["steps"] if "run" in step] == [None, "built"], "what build hands on comes from another step")
+    # The image can be overwritten under its name, so look takes it only with the fingerprint from build, before all else.
+    first = flow["jobs"]["look"]["steps"][2]
+    need(first.get("env") == {"BUILT": "${{ needs.build.outputs.tar }}"} and first.get("run", "").splitlines() == ['[ -n "$BUILT" ]', 'echo "$BUILT  in/image.tar" | sha256sum --check --strict'], "look takes the image by its name")
+    need(text.count("needs.again") == 1, "something else comes from the second build")
+    need(runs["look"] == ['[ -n "$BUILT" ]\necho "$BUILT  in/image.tar" | sha256sum --check --strict', "python3 .github/scripts/test_image_look.py", 'python3 .github/scripts/image_look.py in/image.tar "$GITHUB_SHA" >> "$GITHUB_OUTPUT"',
                           'bash .github/scripts/image_list.sh in/image.tar contents.spdx.json "$GITHUB_SHA"',
-                          """echo "contents=$(sha256sum contents.spdx.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT\""""], f"look runs {runs['look']}")
+                          """echo "contents=$(sha256sum contents.spdx.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT\"""",
+                          'python3 .github/scripts/image_look.py in/image.tar --same "$AGAIN"'], f"look runs {runs['look']}")
     need(flow["jobs"]["look"]["outputs"] == {"tar": "${{ steps.look.outputs.tar }}", "config": "${{ steps.look.outputs.config }}", "contents": "${{ steps.list.outputs.contents }}"}, "what look hands on")
+    # The second build: another machine, another folder, and what it says is compared with the very file that push takes.
+    again = flow["jobs"]["again"]
+    need(set(again) == {"runs-on", "timeout-minutes", "permissions", "outputs", "steps"}, f"again has other keys: {sorted(again)}")
+    # Exactly these: it runs code of the repo, and takes and leaves nothing but its output. No artifact, no cache.
+    steps = [{key: value.partition("@")[0] if key == "uses" else value for key, value in step.items()} for step in again["steps"]]
+    need(steps == AGAIN, f"the steps of again: {steps}")
+    need(flow["jobs"]["again"].get("outputs") == {"files": "${{ steps.again.outputs.files }}"}, "what again hands on")
+    need(flow["jobs"]["look"]["steps"][-1].get("env") == {"AGAIN": "${{ needs.again.outputs.files }}"}, "look compares with something else")
+    # Only the SDK of global.json and its runtime: the compiler's runtime is in the bytes of the program files.
+    sdk = [(step.get("env"), step.get("with")) for step in flow["jobs"]["build"]["steps"] if "setup-dotnet" in step.get("uses", "")]
+    need(sdk == [(SDK_ALONE, {"global-json-file": "global.json", "skip-lts-prepass": True})], f"build has another .NET: {sdk}")
     # Whatever a job with a right to write takes from another job is compared with its fingerprint before it is used.
     for name, number, setting, of, file in (("push", 2, "TAR", "tar", "in/image.tar"), ("attest", 1, "CONTENTS", "contents", "in/contents.spdx.json")):
         step = flow["jobs"][name]["steps"][number]
@@ -104,7 +128,8 @@ class Form(unittest.TestCase):
             "a pull request": ("  push:\n    branches: [main]\n", "  push:\n    branches: [main]\n  pull_request:\n"),
             "every branch": ("    branches: [main]\n", "    branches: ['**']\n"),
             "by hand": ("on:\n", "on:\n  workflow_dispatch:\n"),
-            "all rights": ("permissions: {}\n", "permissions: write-all\n"),
+            "all rights": ("\npermissions: {}\n", "\npermissions: write-all\n"),
+            "all rights for the second build": ("    permissions: {}\n", "    permissions:\n      id-token: write\n"),
             "build may write": ("    timeout-minutes: 45\n    permissions:\n      contents: read\n", "    timeout-minutes: 45\n    permissions:\n      contents: read\n      packages: write\n"),
             "push may sign": ("      packages: write\n    outputs:\n", "      packages: write\n      id-token: write\n    outputs:\n"),
             "push without the look": ("    needs: look\n", "    needs: build\n"),
@@ -120,6 +145,21 @@ class Form(unittest.TestCase):
             "the token stays": ("          persist-credentials: false\n", "          persist-credentials: true\n"),
             "text from outside": ('contents.spdx.json "$GITHUB_SHA"', 'contents.spdx.json "${{ github.event.head_commit.message }}"'),
             "main without the tests": ("run: bash .github/scripts/tests.sh", "run: bash .github/scripts/image_try.sh"),
+            "again may write": ("    timeout-minutes: 15\n    permissions: {}\n", "    timeout-minutes: 15\n    permissions:\n      contents: write\n"),
+            "look without the second build": ("    needs: [build, again]\n", "    needs: build\n"),
+            "the second build waits for the first": ("  again:\n", "  again:\n    needs: build\n"),
+            "nothing is compared": ('      - run: python3 .github/scripts/image_look.py in/image.tar --same "$AGAIN"\n', "      - run: ls\n"),
+            "compared with something else": ("          AGAIN: ${{ needs.again.outputs.files }}\n", "          AGAIN: ${{ needs.build.outputs.files }}\n"),
+            "the difference does not count": ('--same "$AGAIN"\n', '--same "$AGAIN" || true\n'),
+            "the second build in the same folder": ("          path: again\n", ""),
+            "another .NET beside the SDK": ("          global-json-file: again/global.json\n          skip-lts-prepass: true\n", "          global-json-file: again/global.json\n"),
+            "the .NET of the machine": ("      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0\n        env:\n          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet\n        with:\n          global-json-file: global.json\n",
+                                        "      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0\n        with:\n          global-json-file: global.json\n"),
+            "the second build takes an artifact": ("      - id: again\n", "      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333\n        with:\n          name: image\n      - id: again\n"),
+            "the second build leaves a cache": ("      - id: again\n", "      - uses: actions/cache@0000000000000000000000000000000000000000\n        with:\n          path: x\n          key: x\n      - id: again\n"),
+            "no fingerprint of the image": ("      tar: ${{ steps.built.outputs.tar }}\n", "      tar: ${{ steps.again.outputs.tar }}\n"),
+            "look takes the image by its name": ('          echo "$BUILT  in/image.tar" | sha256sum --check --strict\n', ""),
+            "look compares it with nothing built": ("          BUILT: ${{ needs.build.outputs.tar }}\n", "          BUILT: ${{ needs.again.outputs.files }}\n"),
             "another file is handed on": ("          path: build/image.tar\n", "          path: build/other.tar\n"),
             "nothing is handed on and nobody says so": ("          path: build/image.tar\n          if-no-files-found: error\n", "          path: build/image.tar\n          if-no-files-found: ignore\n"),
             "no list": ('      - run: bash .github/scripts/image_list.sh in/image.tar contents.spdx.json "$GITHUB_SHA"\n', ""),
@@ -145,6 +185,66 @@ class Form(unittest.TestCase):
             with self.subTest(words):
                 self.assertNotEqual(list_problems(text.replace(words, "")), [])
         self.assertNotEqual(list_problems(re.sub(r"@sha256:[0-9a-f]{64}", ":latest", text)), [])
+
+
+class Elsewhere(unittest.TestCase):
+    """The other workflows: the pull request tries what main does, and the daily look at the .NET."""
+
+    def jobs(self, name):
+        return load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))["jobs"]
+
+    def test_the_pull_request_tries_what_main_does(self):
+        main, pull = self.jobs("image.yml"), self.jobs("ci.yml")
+        for job in ("tests", "same"):
+            self.assertEqual(pull[job]["permissions"], {"contents": "read"}, job)
+        self.assertEqual(pull["same"]["needs"], "tests")
+        self.assertEqual(pull["same"]["steps"][:3], main["again"]["steps"])
+        sdk = [[step for step in jobs["steps"] if "setup-dotnet" in step.get("uses", "")] for jobs in (main["build"], pull["tests"])]
+        self.assertEqual(*sdk)
+        handed = [[step["with"]["path"] for step in jobs["steps"] if step.get("with", {}).get("name") == "image"] for jobs in (main["build"], pull["tests"], pull["same"])]
+        self.assertEqual(handed, [["build/image.tar"], ["build/image.tar"], ["in"]])
+        compare = [main["look"]["steps"][-1], pull["same"]["steps"][-1]]
+        self.assertEqual(compare[1]["run"], compare[0]["run"].replace(" .github/", " again/.github/"))
+        self.assertEqual(compare[1]["env"], {"AGAIN": "${{ steps.again.outputs.files }}"})
+
+    def test_the_daily_look_at_the_net(self):
+        text = (ROOT / ".github/workflows/watch.yml").read_text(encoding="utf-8")
+        self.assertEqual(watch_problems(text), [])
+        job = "  dotnet:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n    permissions:\n      contents: read\n"
+        self.assertEqual(text.count(job), 1)
+        mistakes = {
+            "may write": text.replace(job, job.replace("contents: read", "contents: write")),
+            "one more right": text.replace(job, job + "      issues: write\n"),
+            "every right": text.replace(job, job.replace("permissions:\n      contents: read", "permissions: write-all")),
+            "no rights of its own": text.replace(job, job.replace("    permissions:\n      contents: read\n", "")),
+            "with the token": text.replace(job, job + "    env:\n      GITHUB_TOKEN: ${{ github.token }}\n"),
+            "gone": text[: text.index("  # Red when Microsoft")],
+            "another name": text.replace("  dotnet:\n", "  net:\n"),
+            "never": text.replace('    - cron: "41 6 * * *"\n', '    - cron: "41 6 31 2 *"\n'),
+            "not looked": text.replace("run: python3 .github/scripts/stale.py", "run: ls"),
+        }
+        for what, wrong in mistakes.items():
+            with self.subTest(what):
+                self.assertNotEqual(wrong, text)
+                self.assertNotEqual(watch_problems(wrong), [])
+
+
+def watch_problems(text):
+    """What has to hold for the daily look at the .NET. Empty if it does."""
+    flow = load(text)
+    job = flow["jobs"].get("dotnet")
+    if job is None:
+        return ["there is no job dotnet"]
+    found = []
+    if flow["on"].get("schedule") != [{"cron": "41 6 * * *"}]:
+        found.append("it is not run each morning")
+    if job.get("permissions") != {"contents": "read"} or flow["permissions"] != {}:
+        found.append("it may do more, or less, than read")
+    if set(job) != {"runs-on", "timeout-minutes", "permissions", "steps"}:
+        found.append(f"other keys: {sorted(job)}")
+    if [step["run"] for step in job["steps"] if "run" in step] != ["python3 .github/scripts/stale.py"]:
+        found.append("it looks at something else")
+    return found
 
 
 STANDINS = {
@@ -257,7 +357,7 @@ class Steps(unittest.TestCase):
         shutil.copy(LIST, self.folder / ".github/scripts")
         (self.folder / ".github/scripts/image_look.py").write_text("import sys, json, pathlib\nsys.exit(0 if json.loads(pathlib.Path(sys.argv[3]).read_text()).get('right') else 1)\n")
         (self.folder / "contents").write_text(contents)
-        return self.step("look", 2, **more)
+        return self.step("look", 3, **more)
 
     def test_list(self):
         self.assertEqual(self.list('{"right": true}')[0], 0)
@@ -267,6 +367,15 @@ class Steps(unittest.TestCase):
         self.assertNotEqual(self.list("{}")[0], 0)
         self.assertNotEqual(self.list('{"right": true}', SYFT_CODE="1")[0], 0)
         self.assertNotEqual(self.list("")[0], 0)
+
+    def test_the_image_that_is_the_one_built(self):
+        right = self.sha("in/image.tar")
+        self.assertEqual(self.step("look", 0, BUILT=right)[0], 0)
+        for name, wrong in {"another file": "0" * 64, "no fingerprint": "", "more than one line": f"{right}  in/image.tar\n{'0' * 64}"}.items():
+            with self.subTest(name):
+                self.assertNotEqual(self.step("look", 0, BUILT=wrong)[0], 0)
+        (self.folder / "in/image.tar").write_bytes(b"the image of somebody else")
+        self.assertNotEqual(self.step("look", 0, BUILT=right)[0], 0)
 
     def test_the_list_that_is_signed(self):
         (self.folder / "in/contents.spdx.json").write_text("the list")
@@ -282,7 +391,7 @@ class Steps(unittest.TestCase):
 
     def test_the_fingerprint_of_the_list(self):
         (self.folder / "contents.spdx.json").write_text("the list")
-        code, said = self.step("look", 3)
+        code, said = self.step("look", 4)
         self.assertEqual((code, (self.folder / "output").read_text()), (0, f"contents={self.sha('contents.spdx.json')}\n"))
 
     def test_check(self):

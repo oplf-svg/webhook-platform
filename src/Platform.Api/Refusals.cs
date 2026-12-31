@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Platform.Core;
+using static Platform.Api.Log;
 
 namespace Platform.Api;
 
@@ -46,9 +47,6 @@ public sealed partial class Refusals : IDisposable
         if (count.TakeAll(_clock) is { } number)
             Refused(_log, feed, number, reason);
     }
-
-    [LoggerMessage(LogLevel.Warning, "{Feed}: refused {Number} since the last line like this, {Reason}")]
-    static partial void Refused(ILogger log, string feed, long number, string reason);
 
     sealed class Count
     {

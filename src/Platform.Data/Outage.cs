@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using static Platform.Data.Log;
 
 namespace Platform.Data;
 
@@ -57,10 +58,33 @@ sealed partial class Outage(ILogger log, TimeProvider clock, int loops)
             _over++;
         }
     }
+}
+
+// Every line of this project that [LoggerMessage] writes stands in this one declaration, and nowhere else. The generator of
+// .NET 10.0 writes the declarations that hold them in another order at each build, and then two builds give other bytes.
+static partial class Log
+{
+    [LoggerMessage(LogLevel.Information, "{Feed} {Event}: done at attempt {Attempt}")]
+    internal static partial void Done(ILogger log, string feed, string @event, int attempt);
+
+    [LoggerMessage(LogLevel.Warning, "{Feed} {Event}: attempt {Attempt} lost its claim and changed nothing")]
+    internal static partial void Lost(ILogger log, string feed, string @event, int attempt);
+
+    [LoggerMessage("{Feed} {Event}: attempt {Attempt} ended as {State}: {Reason}")]
+    internal static partial void GivenBack(ILogger log, LogLevel level, string feed, string @event, int attempt, string state, string reason);
+
+    [LoggerMessage(LogLevel.Error, "{Feed} {Event}: set aside after attempt {Attempt}: {Reason}")]
+    internal static partial void SetAside(ILogger log, string feed, string @event, int attempt, string reason);
+
+    [LoggerMessage(LogLevel.Error, "{Feed} {Event}: attempt {Attempt} failed")]
+    internal static partial void Failed(ILogger log, string feed, string @event, int attempt, Exception problem);
 
     [LoggerMessage(LogLevel.Error, "trouble with the database ({Cause}): {Failing} of {Loops} loops failed their last try, {Tries} tries failed since the last line")]
-    static partial void Trouble(ILogger log, Exception problem, string cause, int failing, int loops, int tries);
+    internal static partial void Trouble(ILogger log, Exception problem, string cause, int failing, int loops, int tries);
 
     [LoggerMessage(LogLevel.Information, "the database answers again: no loop is failing, {Tries} tries failed since the last line")]
-    static partial void Over(ILogger log, int tries);
+    internal static partial void Over(ILogger log, int tries);
+
+    [LoggerMessage(LogLevel.Error, "{Feed} {Event}: trouble with the database {Tries} times in a row; it waits and is not set aside")]
+    internal static partial void StillStuck(ILogger log, string feed, string @event, int tries);
 }
