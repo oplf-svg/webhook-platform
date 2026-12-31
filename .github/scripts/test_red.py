@@ -51,7 +51,7 @@ TOOLS = ("bash", "python3", "dotnet", "docker", "git", "openssl", "sleep", "cp",
 PYTEST, PUBLISH = "python -m pytest -p no:cacheprovider", "dotnet publish src/Platform.{} --configuration Release --verbosity quiet --artifacts-path build/{}"
 CALLS = {
     "tests.sh": ([], [
-        "python3 .github/scripts/test_texts.py$", "python3 .github/scripts/test_red.py$", "bash .github/scripts/prepare.sh$",
+        "python3 .github/scripts/test_texts.py$", "python3 .github/scripts/test_wrong.py$", "python3 .github/scripts/test_red.py$", "bash .github/scripts/prepare.sh$",
         *(PUBLISH.format(part, kind) for part in ("Api", "Worker", "Lambda", "Google", "HealerAws") for kind in "rf"), "git status --porcelain -- *packages.lock.json$", "bash .github/scripts/quick.sh$",
         f"{PYTEST} -v test_steps.py$", f"{PYTEST} -s test_storm.py$", "bash .github/scripts/image_try.sh$",
     ]),
@@ -345,7 +345,7 @@ class Red(Case):
 
     def test_a_test_that_fails_makes_its_file_red(self):
         started = sorted({name for script in CALLS for call in CALLS[script][1] for name in re.findall(r"^python3 \.github/scripts/(test_\w+\.py)", call)})
-        self.assertEqual(started, ["test_image_look.py", "test_image_workflow.py", "test_red.py", "test_texts.py"])
+        self.assertEqual(started, ["test_image_look.py", "test_image_workflow.py", "test_red.py", "test_texts.py", "test_wrong.py"])
         for name in started:
             with self.subTest(name):
                 self.assertTrue(ends_well(name, 1))
@@ -384,7 +384,7 @@ class Mistakes(Case):
         # The script, the start of the line, and the start of the call that shows it, if that is another one.
         pytest, publish = "../build/venv/bin/python -m pytest -p no:cacheprovider", 'dotnet publish "$project" --configuration Release --verbosity quiet --artifacts-path'
         lines = [
-            ("tests.sh", "python3 .github/scripts/test_texts.py", ""), ("tests.sh", "python3 .github/scripts/test_red.py", ""), ("tests.sh", "bash .github/scripts/prepare.sh", ""),
+            ("tests.sh", "python3 .github/scripts/test_texts.py", ""), ("tests.sh", "python3 .github/scripts/test_wrong.py", ""), ("tests.sh", "python3 .github/scripts/test_red.py", ""), ("tests.sh", "bash .github/scripts/prepare.sh", ""),
             ("tests.sh", f"{publish} build/r", "dotnet publish src/Platform.Api"), ("tests.sh", f"{publish} build/f", "dotnet publish src/Platform.Api"), ("tests.sh", 'changed="$(git status', "git status"), ("tests.sh", "bash .github/scripts/quick.sh", ""),
             ("tests.sh", f"{pytest} -v test_steps.py", "python -m pytest"), ("tests.sh", f"{pytest} -s test_storm.py", "python -m pytest"), ("tests.sh", '[ "${CI:-}" != true ] || bash .github/scripts/image_try.sh', "bash .github/scripts/image_try.sh"),
             ("prepare.sh", "[ -x build/venv/bin/python ] ||", "python3 -m venv"), ("prepare.sh", "build/venv/bin/python -m pip install", "python -m pip"), ("quick.sh", 'docker run --detach --name "$name" ', "docker run --detach"), ("quick.sh", 'docker run --detach --name "$name-dynamo"', "docker run --detach"), ("quick.sh", 'docker run --detach --name "$name-firestore"', "docker run --detach"), ("quick.sh", "PLATFORM_TEST_DATABASE=", "dotnet test"),

@@ -5,11 +5,15 @@ that depends on luck would prove nothing. Every one of these mistakes is easy to
 because otherwise a failure would prove nothing.
 
     python wrong.py           all of them
-    python wrong.py 2/4       the second of four parts
+    python wrong.py 2/4       the second of four parts, which are about as long as each other (parts.py)
     python wrong.py NAME...   only these
+
+The C# tests that noticed a mistake before (wrong_hints.txt) are run first. The whole suite is run before it may be said
+that the C# tests do not notice it.
 """
 
 import dataclasses
+import hashlib
 import os
 import pathlib
 import re
@@ -19,6 +23,7 @@ import sys
 import tempfile
 import time
 
+import parts
 from world import ROOT, DynamoLocal, FirestoreEmulator, Postgres
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -447,29 +452,46 @@ class Copy:
             if code:
                 raise ValueError("it does not build:\n" + "\n".join(sorted({line for line in text.split("\n") if "error" in line})[:5]))
 
-    def test(self, group, postgres, steps="", sql=None):
+    def quick(self, postgres, sql, classes=()):
+        """One run of the C# tests, of all or of some classes: the exit code, what was printed, and what failed."""
+        more = {"PLATFORM_SQL": str(sql)} if sql else {}
+        more["PLATFORM_TEST_DATABASE"] = postgres.dotnet("postgres", "postgres", postgres.password)
+        # The store on AWS is tested against DynamoDB Local, as quick.sh does: without it the unchanged copy fails.
+        more["PLATFORM_TEST_DYNAMODB"] = self.dynamo.address
+        # And the store on Google against Firestore's emulator.
+        more["PLATFORM_TEST_FIRESTORE"] = self.firestore.address
+        only = [word for name in classes for word in ("-class", f"Platform.Tests.{name}")]
+        code, text = self.run(["dotnet", "build/f/bin/Platform.Tests/release/Platform.Tests.dll", "-noColor", *only], **more)
+        # Not in the log, because one of the tests is about a table that is not there.
+        said = "\n".join(line for line in text.split("\n") if not line.startswith("{"))
+        if sql and NOT_EVEN_SQL.search(said):
+            raise ValueError("the SQL does not even run: " + NOT_EVEN_SQL.search(said).group())
+        return code, text, re.findall(r"^ +Platform\.Tests\.(\w+)\.(\w+).*\[FAIL\]\n((?: {6}(?!Stack Trace:).*\n)*)", text, re.MULTILINE)
+
+    @staticmethod
+    def said_by(failed):
+        # All of them, each with its reason: the first one to fail need not be the one that is about this mistake.
+        reasons = {}
+        for place, name, reason in failed:
+            reasons.setdefault(f"{place}: {name.replace('_', ' ')}", " ".join(reason.split())[:110])
+        return "; ".join(f"{test} ({reason})" for test, reason in reasons.items()).replace("|", "/") or None
+
+    def narrow(self, classes, postgres, sql=None):
+        """What some classes noticed, or None. None says nothing about the mistake: they may be gone or renamed."""
+        code, text, failed = self.quick(postgres, sql, classes)
+        return self.said_by(failed) if code and failed and "threw in InitializeAsync" not in text else None
+
+    def test(self, group, postgres, steps="", sql=None, classes=()):
         """Runs one group of tests. Returns None if all passed, and otherwise what noticed the mistake."""
         more = {"PLATFORM_SQL": str(sql)} if sql else {}
         if group == "quick":
-            more["PLATFORM_TEST_DATABASE"] = postgres.dotnet("postgres", "postgres", postgres.password)
-            # The store on AWS is tested against DynamoDB Local, as quick.sh does: without it the unchanged copy fails.
-            more["PLATFORM_TEST_DYNAMODB"] = self.dynamo.address
-            # And the store on Google against Firestore's emulator.
-            more["PLATFORM_TEST_FIRESTORE"] = self.firestore.address
-            code, text = self.run(["dotnet", "build/f/bin/Platform.Tests/release/Platform.Tests.dll", "-noColor"], **more)
-            # Not in the log, because one of the tests is about a table that is not there.
-            said = "\n".join(line for line in text.split("\n") if not line.startswith("{"))
-            if sql and NOT_EVEN_SQL.search(said):
-                raise ValueError("the SQL does not even run: " + NOT_EVEN_SQL.search(said).group())
-            failed = re.findall(r"^ +Platform\.Tests\.(\w+)\.(\w+).*\[FAIL\]\n((?: {6}(?!Stack Trace:).*\n)*)", text, re.MULTILINE)
+            if classes and (noticed := self.narrow(classes, postgres, sql)):
+                return noticed
+            code, text, failed = self.quick(postgres, sql)
             # A database that did not come up would look as if everything had noticed it.
             if "threw in InitializeAsync" in text or bool(failed) != bool(code) or (not failed and not re.search(r"Total: [1-9]\d\d, Errors: 0, Failed: 0, Skipped: 0", text)):
                 raise ValueError(f"the tests did not run as they should:\n{text[-2000:]}")
-            # All of them, each with its reason: the first one to fail need not be the one that is about this mistake.
-            reasons = {}
-            for place, name, reason in failed:
-                reasons.setdefault(f"{place}: {name.replace('_', ' ')}", " ".join(reason.split())[:110])
-            return "; ".join(f"{test} ({reason})" for test, reason in reasons.items()).replace("|", "/") or None
+            return self.said_by(failed)
         words = [self.python, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "--tb=short", "--no-header"]
         words += ["test_storm.py", "-s"] if group == "storm" else ["test_steps.py", *(["-k", steps] if steps else [])]
         code, text = self.run(words, "crash", **more, **(STORM if group == "storm" else {}))
@@ -493,7 +515,11 @@ def chosen(words):
         return everything
     if part := re.fullmatch(r"(\d+)/(\d+)", words[0]):
         number, of = int(part[1]), int(part[2])
-        return everything[number - 1::of]
+        if not 1 <= number <= of:
+            raise SystemExit(f"there is no part {words[0]}")
+        shares = parts.share(everything, of, parts.hints(), parts.times())
+        parts.check(everything, shares)
+        return shares[number - 1]
     unknown = set(words) - {wrong.name for wrong in everything}
     if unknown:
         raise SystemExit(f"not known: {', '.join(sorted(unknown))}")
@@ -501,8 +527,13 @@ def chosen(words):
 
 
 def main(words):
-    todo = chosen(words)
-    rows, missed = [], []
+    todo, hints = chosen(words), parts.hints()
+    parts.check(todo, [todo])
+    rows, missed, tried = [], [], []
+    if words and "/" in words[0]:
+        # Every part has to print the same number and the same list.
+        everything = sorted(one.name for one in chosen([]))
+        print(f"Part {words[0]}: {len(todo)} of {len(everything)} mistakes. The list: {hashlib.sha256(' '.join(everything).encode()).hexdigest()[:12]}.", flush=True)
     postgres, dynamo, firestore = Postgres(), DynamoLocal(), FirestoreEmulator()
     with tempfile.TemporaryDirectory(prefix="wrong-") as folder:
         try:
@@ -512,15 +543,21 @@ def main(words):
             copy = Copy(pathlib.Path(folder).resolve(), sys.executable, dynamo, firestore)
             everything = [(part, faults) for faults in (True, False) for part in ("api", "worker")]
             copy.build(("tests", True), *everything)
-            for group in ("quick", "steps", "storm"):
-                noticed = copy.test(group, postgres)
+            start = time.monotonic()
+            for group, steps, classes in parts.unchanged(todo, hints):
+                if classes:
+                    # Any end but 0 stops here: a class that cannot run alone would later seem to notice every mistake.
+                    code, _, failed = copy.quick(postgres, None, classes)
+                    noticed = (copy.said_by(failed) or f"{classes[0]} ends with {code}") if code else None
+                else:
+                    noticed = copy.test(group, postgres, steps)
                 if noticed:
                     raise SystemExit(f"The unchanged copy already fails, so nothing can be proven. {noticed}\n{copy.last[-4000:]}")
-            print("The unchanged copy passes.", flush=True)
+            print(f"The unchanged copy passes. ({time.monotonic() - start:.0f} s)", flush=True)
 
             # The wrong SQL first, because it needs no new build.
             for wrong in sorted(todo, key=lambda one: not one.text):
-                start = time.monotonic()
+                start, built = time.monotonic(), 0.0
                 path = copy.folder / wrong.file
                 before = path.read_text(encoding="utf-8")
                 try:
@@ -534,8 +571,9 @@ def main(words):
                         path.write_text(wrong.put_into(before), encoding="utf-8")
                         release = [(part, False) for part in ("api", "worker")] if "production" in wrong.steps else []
                         copy.build(*([("tests", True)] if "quick" in wrong.noticed_by else []), *([("api", True), ("worker", True)] if wrong.noticed_by != ("quick",) else []), *release)
+                        built = time.monotonic() - start
                     for group in wrong.noticed_by:
-                        noticed = copy.test(group, postgres, wrong.steps, sql)
+                        noticed = copy.test(group, postgres, wrong.steps, sql, hints.get(wrong.name, ()))
                         rows.append((wrong.what, noticed or f"**nothing in {group}**"))
                         if not noticed:
                             missed.append(f"{wrong.name}: {group} did not notice it")
@@ -544,12 +582,14 @@ def main(words):
                     missed.append(f"{wrong.name}: {problem}")
                 finally:
                     path.write_text(before, encoding="utf-8")
-                print(f"{wrong.name}: {'; '.join(noticed for what, noticed in rows if what == wrong.what)} ({time.monotonic() - start:.0f} s)", flush=True)
+                tried.append(wrong.name)
+                print(f"{wrong.name}: {'; '.join(noticed for what, noticed in rows if what == wrong.what)} (build {built:.0f} s) ({time.monotonic() - start:.0f} s)", flush=True)
         finally:
             postgres.remove()
             dynamo.remove()
             firestore.remove()
 
+    missed += [f"{one.name}: it was not tried" for one in todo if one.name not in tried]
     text = f"### {len(todo)} mistakes, one at a time\n\n| Mistake | Noticed by |\n|---|---|\n" + "".join(f"| {what} | {noticed} |\n" for what, noticed in rows)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as file:
