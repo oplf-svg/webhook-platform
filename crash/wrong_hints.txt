@@ -1,0 +1,277 @@
+# What the green runs of the job "wrong" have printed about each planted mistake, so that wrong.py is quicker.
+# A line is: the name of the mistake, the classes of the C# tests that noticed it, and, for a slow one, the seconds it took.
+# The classes are run first. If only assertions of their tests fail, the mistake counts as noticed and no other test is run, so
+# a test there that fails by chance would count too. In every other case the whole suite is run and decides. The seconds only
+# share the mistakes among the jobs. A new mistake needs no line here.
+aws.a_line_for_each GoogleTests LambdaTests
+aws.another_copy_s_name LambdaTests
+aws.any_front_door LambdaTests
+aws.any_origin GoogleTests LambdaTests
+aws.any_signature ArenaTests GoogleTests LambdaTests
+aws.backwards DynamoStoreTests
+aws.every_time GoogleTests LambdaTests
+aws.forgets_the_rest LambdaTests
+aws.forks_shown DynamoStoreTests
+aws.gives_up_on_a_conflict LambdaTests
+aws.handler_renamed LambdaTests
+aws.id_from_the_header ArenaTests GoogleTests LambdaTests
+aws.keeps_a_broken_reading LambdaTests
+aws.made_up_names LambdaTests
+aws.no_vary LambdaTests
+aws.not_counted DynamoStoreTests
+aws.not_once DynamoStoreTests
+aws.oldest_first DynamoStoreTests
+aws.ping_twice DynamoStoreTests
+aws.rank_unpadded LambdaTests
+aws.reasons_swapped DynamoStoreTests
+aws.says_the_body LambdaTests
+aws.the_other_cloud LambdaTests
+claim.careless InboxTests
+claim.does_not_count InboxTests WorkerTests 155s
+claim.keeps_the_old_token InboxTests 89s
+claim.never_ends InboxTests 107s
+claim.never_gives_up InboxTests
+claim.newest_first InboxTests WorkerTests
+claim.no_lock InboxTests WorkerTests
+claim.only_what_waits InboxTests 110s
+claim.reads_everything InboxTests
+claim.takes_from_others InboxTests WorkerTests
+claim.too_early InboxTests
+claim.waits InboxTests
+effect.a_net_for_each_event WorkerTests
+effect.forgets_the_sum WorkerTests 79s
+effect.no_safety_net WorkerTests
+effect.one_net_for_all_channels WorkerTests
+effect.one_net_for_all_shops WorkerTests
+effect.shop_from_the_text WorkerTests
+feeds.any_secret ApiTests FeedsTests GitHubFeedTests GitHubTests 99s
+feeds.fewer_secrets FeedsTests GitHubTests
+feeds.nobody_has_a_known_secret FeedsTests
+feeds.shared_secret FeedsTests
+feeds.the_first_for_nobody ApiTests FeedsTests RefusalsTests 85s
+feeds.zeros_make_another_secret FeedsTests
+finish.for_anybody InboxTests 54s
+finish.whatever_it_is InboxTests
+finish.without_the_token InboxTests
+github.any_name GitHubTests
+github.any_secret GitHubTests
+github.any_signature ArenaTests FixedTimeTests GitHubFeedTests GitHubTests GoogleTests LambdaTests
+github.by_the_headers GitHubFeedTests
+github.half_the_signature GitHubTests
+github.id_from_the_header GitHubFeedTests
+github.kind_from_the_body GitHubFeedTests
+github.ordinary_comparison FixedTimeTests
+give_back.at_once InboxTests WorkerTests
+give_back.for_anybody InboxTests WorkerTests
+give_back.in_silence GitHubFeedTests InboxTests WorkerTests
+give_back.never_for_good InboxTests WorkerTests
+give_back.never_gives_up InboxTests
+give_back.nothing_counts InboxTests WorkerTests
+give_back.starts_over InboxTests WorkerTests
+give_back.trouble_counts InboxTests WorkerTests 41s
+give_back.without_the_token InboxTests
+google.backwards FirestoreFakeStoreTests FirestoreStoreTests FirestoreTroubleTests
+google.blind_write FirestoreStoreTests FirestoreTroubleTests
+google.every_time GoogleTests
+google.forgets_at_the_end GoogleTests
+google.forks_shown FirestoreFakeStoreTests FirestoreStoreTests
+google.front_door_by_http GoogleTests
+google.gives_up_on_a_conflict FirestoreEmulatorTroubleTests FirestoreStoreTests FirestoreTroubleTests
+google.header_once GoogleTests
+google.never_again GoogleTests
+google.not_counted FirestoreEmulatorTroubleTests FirestoreFakeStoreTests FirestoreStoreTests FirestoreTroubleTests
+google.not_once FirestoreEmulatorTroubleTests FirestoreFakeStoreTests FirestoreStoreTests FirestoreTroubleTests
+google.oldest_first FirestoreFakeStoreTests FirestoreStoreTests FirestoreTroubleTests
+google.refused_is_already FirestoreEmulatorTroubleTests FirestoreStoreTests FirestoreTroubleTests
+google.says_google_s_words FirestoreEmulatorTroubleTests FirestoreFakeStoreTests FirestoreStoreTests FirestoreTroubleTests
+google.seen_lost FirestoreFakeStoreTests FirestoreStoreTests
+google.the_other_cloud GoogleTests
+google.whole_body GoogleTests
+header.first_of_several ApiTests EnvelopeTests
+healer.at_the_first HealerAwsTests HealerTests
+healer.believes_at_once HealerTests
+healer.copied_before_it_is HealerTests
+healer.copies_the_damage ArenaTests HealerAwsTests HealerTests
+healer.counts_all_versions HealerTests
+healer.damage_each_time HealerTests
+healer.does_not_look HealerAwsTests HealerTests
+healer.follows_the_pointer ArenaTests HealerTests
+healer.forgets_the_copy HealerTests
+healer.guesses HealerTests
+healer.leaves_it_off ArenaTests HealerAwsTests HealerTests
+healer.leaves_the_pointer ArenaTests HealerAwsTests HealerTests
+healer.needs_too_long ArenaTests HealerAwsTests HealerTests
+healer.no_patience ArenaTests HealerTests
+healer.no_patience_when_on ArenaTests HealerTests
+healer.not_in_a_row HealerTests
+healer.one_hides_the_other HealerTests
+healer.one_stops_the_rest HealerTests
+healer.only_what_is_there HealerTests
+healer.puzzled_for_ever HealerTests
+healer.trouble_each_time HealerTests
+healer.waits_for_ever HealerTests
+healer_aws.any_address HealerAwsTests
+healer_aws.any_answer HealerAwsTests
+healer_aws.any_function HealerAwsTests
+healer_aws.any_order HealerAwsTests
+healer_aws.counts_what_is_lost HealerAwsTests
+healer_aws.first_page_only HealerAwsTests
+healer_aws.log_stops_it HealerAwsTests
+healer_aws.no_number_is_off HealerAwsTests
+healer_aws.odd_field_is_nothing HealerAwsTests
+healer_aws.one_table_for_two HealerAwsTests
+healer_aws.reads_what_was HealerAwsTests
+healer_aws.refused_is_wrong HealerAwsTests
+healer_aws.silence_stops_it HealerAwsTests
+healer_aws.takes_a_hint HealerAwsTests
+healer_aws.too_slow HealerAwsTests
+healer_aws.writes_over HealerAwsTests
+id.with_a_dot ApiTests EnvelopeTests 73s
+live.all_of_them GitHubFeedTests
+live.any_origin GitHubFeedTests
+live.every_repository GitHubFeedTests
+live.every_time GitHubFeedTests
+live.forks_too GitHubFeedTests
+live.no_vary GitHubFeedTests
+live.oldest_first GitHubFeedTests
+live.says_why GitHubFeedTests
+lost.accepts_every_attempt LostTests
+lost.any_attempt LostTests
+lost.believes_the_count LostTests
+lost.empty_is_fine LostTests
+lost.every_repository RolesDatabaseTests
+lost.first_page_only LostTests
+lost.never_over LostTests
+lost.part_of_the_list LostTests
+lost.refusal_is_no_run LostTests
+lost.too_fresh LostTests
+lost.too_old LostTests
+migrate.takes_any_change MigratorTests
+once.counts_what_waits OnceTests
+once.every_feed OnceTests
+once.forgets_the_orphans OnceTests
+once.nothing_checked_holds OnceCountTests OnceTests
+one.any_word OneProcessTests
+one.broken_is_fine OneProcessDatabaseTests
+one.no_worker OneProcessDatabaseTests OneProcessTests 110s
+one.same_name OneProcessDatabaseTests
+one.short_stop OneProcessTests
+one.stop_together OneProcessTests
+order.another_end OrderTests
+order.repeats_what_it_got OrderTests
+order.twice_the_same_name OrderTests
+ready.every_time ReadinessTests
+ready.no_as_long ReadinessTests
+ready.not_shared ReadinessTests
+ready.without_a_database ApiTests ReadinessTests
+ready.without_its_tables ApiTests
+ready.yes_for_ever ReadinessTests
+receive.any_slow_body OneProcessTests
+receive.as_text ApiTests 89s
+receive.keeps_quiet_about_closing ApiTests GitHubFeedTests
+receive.logs_the_body 75s
+receive.only_its_length ApiTests
+receive.stores_first ApiTests GitHubFeedTests OneProcessDatabaseTests 72s
+receive.tells_who_exists ApiTests 85s
+receive.too_much ApiTests GitHubFeedTests 84s
+receive.yes_before_it_is_stored ApiTests GitHubFeedTests OneProcessDatabaseTests 86s
+receive.yes_without_a_database ApiTests 94s
+receiver.asks_again GoogleTests
+refuse.a_line_for_each RefusalsTests
+refuse.forgets_the_rest RefusalsTests
+refuse.in_silence RefusalsTests
+roles.administrator_in_the_database RolesTests
+roles.app_may_not_look_in RolesDatabaseTests
+roles.forgets_a_table RolesTests
+roles.grants_as_the_administrator RolesTests
+roles.identities_swapped RolesDatabaseTests
+roles.keeps_what_was_there RolesDatabaseTests
+roles.may_delete RolesTests
+roles.one_token_for_both RolesTests
+roles.tables_not_the_migration_s RolesDatabaseTests
+roles.the_migration_s_own_table RolesDatabaseTests RolesTests
+roles.unquoted RolesDatabaseTests
+roles.with_a_password RolesTests
+run.any_future RunTests
+run.any_name RunTests
+run.backwards GitHubFeedTests
+run.counted_twice GitHubFeedTests
+run.fork_is_ours DynamoStoreTests FirestoreFakeStoreTests FirestoreStoreTests GitHubFeedTests MemoryStoreTests RunTests
+run.not_counted GitHubFeedTests
+set_aside.also_what_is_done InboxTests
+set_aside.in_silence InboxTests
+set_aside.never InboxTests 170s
+set_aside.not_what_waits InboxTests
+set_aside.reads_everything InboxTests
+set_aside.says_nothing InboxTests
+set_aside.the_living InboxTests
+set_aside.too_early InboxTests WorkerTests
+set_aside.waits InboxTests
+sign_in.any_address_for_tokens SignInTests
+sign_in.any_server SignInTests
+sign_in.less_than_verify_full SignInTests
+sign_in.one_token_for_all RolesTests SignInTests
+sign_in.own_root SignInTests
+sign_in.password_by_default SignInTests
+sign_in.password_in_azure SignInTests
+sign_in.password_where_there_is_an_identity SignInTests
+signature.any_kind SignatureTests 79s
+signature.any_length FixedTimeTests SignatureTests 79s
+signature.every_one ApiTests SignatureTests 71s
+signature.only_the_start SignatureTests
+signature.ordinary_comparison FixedTimeTests
+store.always_new ApiTests GitHubFeedTests InboxTests OneProcessDatabaseTests 69s
+store.does_not_count GitHubFeedTests InboxTests 81s
+store.does_nothing_twice InboxTests
+store.forgets_the_other ApiTests InboxTests 71s
+store.keeps_one_other InboxTests 80s
+store.last_body_wins ApiTests InboxTests 98s
+store.looks_first InboxTests
+store.one_id_for_all InboxTests
+store.same_is_same ApiTests InboxTests 69s
+store.starts_over InboxTests
+store.wakes_it GitHubFeedTests InboxTests 70s
+time.an_hour ApiTests EnvelopeTests 90s
+time.any ApiTests EnvelopeTests 94s
+time.any_in_the_future ApiTests EnvelopeTests 78s
+time.before_the_body ApiTests
+token.another_header SignInTests
+token.any_text SignInTests
+token.follows_redirects SignInTests
+token.no_trouble SignInTests
+token.repeats_the_answer SignInTests
+work.a_late_try_says_away WorkerAwayTests
+work.asks_as_often_while_away WorkerAwayTests
+work.away_asks_more_than_idle WorkerAwayTests
+work.away_at_every_try WorkerAwayTests
+work.away_is_said_only_once WorkerAwayTests
+work.causes_take_turns WorkerAwayTests
+work.counts_from_the_start WorkerAwayTests
+work.drops_the_unreadable GitHubFeedTests WorkerTests 93s
+work.effect_before_the_mark 71s
+work.everything_is_trouble ApiTests OneProcessDatabaseTests WorkerTests 63s
+work.gives_up_at_once WorkerTests
+work.mark_before_the_effect 54s
+work.never_commits GitHubFeedTests OneProcessDatabaseTests WorkerTests
+work.never_starts_over WorkerAwayTests
+work.new_cause_waits WorkerAwayTests
+work.no_loop_is_careful 155s
+work.nothing_is_trouble WorkerAwayTests WorkerTests 89s
+work.one_loop_says_all_is_well WorkerAwayTests
+work.remembers_what_is_gone WorkerTests
+work.remembers_without_end StuckTests
+work.same_moment WorkerTests
+work.same_wait WorkerTests
+work.slow_is_the_events_fault StuckTests WorkerTests
+work.stall_is_the_events_fault StuckTests WorkerTests
+work.stuck_is_forgotten WorkerTests
+work.stuck_never_waits_longer StuckTests WorkerTests
+work.stuck_said_each_time StuckTests
+work.success_forgets_nothing WorkerTests
+work.tries_the_known_order_again WorkerTests
+work.tries_the_unreadable_again WorkerTests
+work.trouble_counts WorkerTests 50s
+work.trouble_said_quietly WorkerAwayTests
+work.trouble_without_its_cause WorkerAwayTests
+work.waits_through_a_stop WorkerAwayTests 63s
+work.waits_without_limit WorkerAwayTests

@@ -19,7 +19,7 @@ Every pull request has to show it again:
 | [One at a time](crash/test_steps.py) | Each of them alone, most of them at a place that is known. A process is killed right after it stored an event, or stops in the middle of its transaction and goes on much later |
 | [Everything at once](crash/test_storm.py) | Real processes are killed at every step and at any other moment, connections are cut and the database is killed, while events come twice, late, changed and forged. Every run is different |
 | [Counted from outside](crash/count.py) | A program in another language knows what it sent. It reads the tables itself and compares |
-| [Tests that can fail](crash/wrong.py) | More than 120 mistakes that are easy to make, one at a time. The tests have to notice each of them, and the list says which tests saw what |
+| [Tests that can fail](crash/wrong.py) | More than 120 mistakes that are easy to make, one at a time. The tests have to notice each of them. Each run names the tests that failed, of those that it ran: not always all that would |
 | [A red that stays red](.github/scripts/test_red.py) | Every program that the scripts start is made to fail once, also with the other numbers that tests end with, and each time the whole has to be red. Only `sleep` and the last clean-up may fail. Nothing may give the tests a setting of its own |
 
 The numbers of each run are on its summary page under [Actions](../../actions/workflows/ci.yml).

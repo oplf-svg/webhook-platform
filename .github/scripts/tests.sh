@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 python3 .github/scripts/test_texts.py
+python3 .github/scripts/test_wrong.py
 # wrong.sh runs it too, in other jobs: an error that is lost here is seen there.
 python3 .github/scripts/test_red.py
 bash .github/scripts/prepare.sh
