@@ -7,7 +7,7 @@
 # certificates/ and licenses/, nothing else.
 
 # Microsoft's ASP.NET runtime without a shell. The fingerprint names a list that holds linux/amd64 and linux/arm64.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.15-noble-chiseled@sha256:7c625e44e5d588b4d7b2a913e94ca4bd5098ce47442da404829e4c7936a764e1
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-noble-chiseled@sha256:b0d2fb5222beaf8dd6501192a8cafbef42a04fcfcc72602ecd4c4e756aacc2fb
 
 COPY api/ /app/api/
 COPY worker/ /app/worker/
