@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
+using static Platform.Data.Log;
 
 namespace Platform.Data;
 
@@ -37,7 +38,4 @@ public sealed partial class Stuck(ILogger log)
             StillStuck(log, feed, eventId, tries);
         return tries;
     }
-
-    [LoggerMessage(LogLevel.Error, "{Feed} {Event}: trouble with the database {Tries} times in a row; it waits and is not set aside")]
-    static partial void StillStuck(ILogger log, string feed, string @event, int tries);
 }

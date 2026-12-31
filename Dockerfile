@@ -7,6 +7,8 @@
 # certificates/ and licenses/, nothing else.
 
 # Microsoft's ASP.NET runtime without a shell. The fingerprint names a list that holds linux/amd64 and linux/arm64.
+# global.json names the SDK that came with this version of .NET. The two move together, and so does the day in the next line.
+# .NET 10.0.16 was released on 2026-12-08.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-noble-chiseled@sha256:b0d2fb5222beaf8dd6501192a8cafbef42a04fcfcc72602ecd4c4e756aacc2fb
 
 COPY api/ /app/api/

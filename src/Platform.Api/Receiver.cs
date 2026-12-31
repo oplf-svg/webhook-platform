@@ -1,5 +1,6 @@
 using Platform.Core;
 using Platform.Data;
+using static Platform.Api.Log;
 
 namespace Platform.Api;
 
@@ -122,10 +123,4 @@ sealed partial class Receiver(Feeds feeds, Inbox inbox, Refusals refusals, TimeP
             request.HttpContext.Response.Headers.Connection = "close";
         return Answer(status, result);
     }
-
-    [LoggerMessage("{Feed} {Event}: {Stored}")]
-    static partial void Took(ILogger log, LogLevel level, string feed, string @event, Stored stored);
-
-    [LoggerMessage(LogLevel.Error, "{Feed} {Event}: not stored")]
-    static partial void NotStored(ILogger log, string feed, string @event, Exception problem);
 }

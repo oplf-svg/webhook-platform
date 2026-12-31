@@ -3,18 +3,24 @@
 import base64
 import contextlib
 import copy
+import datetime
 import hashlib
 import io
 import json
 import pathlib
+import re
+import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
+import urllib.error
 import zlib
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import image_look as look
+import stale
 
 COMMIT = "a" * 40
 HASH = "sha512-" + "x" * 86 + "=="
@@ -89,6 +95,276 @@ def fresh(part, **how):
     if part == "healer":
         files = {name.replace("Platform.Core.", "Platform.Healer."): data for name, data in files.items()}
     return files
+
+
+def saved(path, *layers, tag=look.TAG):
+    """A file as "docker save" writes it, with nothing but what is needed to get at the files."""
+    config = json.dumps({"rootfs": {"diff_ids": [fingerprint(one) for one in layers]}}).encode()
+    names = [f"blobs/sha256/{number}" for number in range(len(layers))]
+    settings = f"blobs/sha256/{fingerprint(config)[7:]}"
+    manifest = json.dumps([{"Config": settings, "RepoTags": [tag], "Layers": names}]).encode()
+    path.write_bytes(layer(("manifest.json", manifest), (settings, config), *zip(names, layers)))
+
+
+class Same(unittest.TestCase):
+    """The program files of the image, and those of a second build: the very same, or refused."""
+
+    FILES = {"api/Platform.Api.dll": b"api", "lambda/Platform.Lambda.pdb": b"symbols", "licenses/LICENSE": b"licence"}
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = pathlib.Path(folder.name)
+        self.image, self.again = self.root / "image.tar", self.root / "again"
+        self.again.mkdir()
+        saved(self.image, layer(("usr/bin/dotnet", b"below")), layer(("app/", None), ("app/api/", None), *((f"app/{name}", data) for name, data in self.FILES.items())))
+        for name, data in self.FILES.items():
+            self.write(name, data)
+
+    def write(self, name, data):
+        (self.again / name).parent.mkdir(parents=True, exist_ok=True)
+        (self.again / name).write_bytes(data)
+
+    def compare(self, listed=None):
+        out, log = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(log):
+            done = look.main([str(self.image), "--same", json.dumps(look.listed(self.again)) if listed is None else listed])
+        return done, out.getvalue() + log.getvalue()
+
+    def refused(self, *words, listed=None):
+        done, said = self.compare(listed)
+        self.assertEqual(done, 1, said)
+        for word in words:
+            self.assertIn(word, said)
+
+    def test_the_very_same(self):
+        done, said = self.compare()
+        self.assertEqual(done, 0, said)
+        self.assertIn("3 files", said)
+
+    def test_one_other_byte(self):
+        self.write("api/Platform.Api.dll", b"apj")
+        self.refused("other bytes: api/Platform.Api.dll")
+
+    def test_one_file_more(self):
+        self.write("api/more.dll", b"more")
+        self.refused("only in the second build: api/more.dll")
+
+    def test_one_file_missing(self):
+        (self.again / "licenses/LICENSE").unlink()
+        self.refused("only in the image: licenses/LICENSE")
+
+    def test_an_empty_folder(self):
+        for name in self.FILES:
+            (self.again / name).unlink()
+        with self.assertRaisesRegex(look.Refused, "no file"):
+            look.listed(self.again)
+        with self.assertRaisesRegex(look.Refused, "no file"):
+            look.listed(self.root / "nowhere")
+
+    def test_a_link_in_the_second_build(self):
+        (self.again / "api/link.dll").symlink_to("Platform.Api.dll")
+        with self.assertRaisesRegex(look.Refused, "not a plain file"):
+            look.listed(self.again)
+
+    def test_no_list_of_the_second_build(self):
+        for listed in ("", "{}", "[]", "null", "not a list"):
+            with self.subTest(listed):
+                self.refused("second build", listed=listed)
+
+    def test_an_image_without_files(self):
+        saved(self.image, layer(("usr/bin/dotnet", b"below")))
+        self.refused("only in the second build")
+        self.refused("second build", listed="{}")
+
+    def test_the_last_layer_counts(self):
+        saved(self.image, layer(*((f"app/{name}", data) for name, data in self.FILES.items())), layer(("app/api/Platform.Api.dll", b"later")))
+        self.refused("other bytes: api/Platform.Api.dll")
+
+
+class Again(unittest.TestCase):
+    """again.py, with stand-ins for dotnet and docker: what it builds, and what it says about it."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = pathlib.Path(folder.name).resolve() / "repo"
+        shutil.copytree(look.ROOT / ".github/scripts", self.root / ".github/scripts", ignore=shutil.ignore_patterns("__pycache__"))
+        for name in ("certificates/a.pem", "licenses/a.txt", "LICENSE"):
+            (self.root / name).parent.mkdir(exist_ok=True)
+            (self.root / name).write_text(name)
+        shutil.copyfile(look.ROOT / "NOTICE", self.root / "NOTICE")
+        tools = self.root.parent / "bin"
+        tools.mkdir()
+        (tools / "dotnet").write_text('''#!/bin/bash
+echo "CI=$CI dotnet $*" >> "$CALLS"
+echo "noise from dotnet"
+case "$2" in "$FAIL") exit 1;; esac
+while [ "$1" != --output ]; do shift; done
+name="$(basename "$2")"
+mkdir -p "$2"
+case "$name" in api) n=Platform.Api;; worker) n=Platform.Worker;; lambda) n=Platform.Lambda;; google) n=Platform.Google;; *) n=Platform.HealerAws;; esac
+echo "$name" > "$2/$n.dll"
+echo starter > "$2/$n"
+''')
+        (tools / "docker").write_text('#!/bin/bash\necho "docker $*" >> "$CALLS"\necho "noise from docker"\n')
+        for tool in tools.iterdir():
+            tool.chmod(0o755)
+        self.calls = self.root.parent / "calls"
+        self.environment = {"PATH": f"{tools}:/usr/bin:/bin", "CALLS": str(self.calls)}
+
+    def run_it(self, fail=""):
+        # From another folder: it has to find its own.
+        return subprocess.run([sys.executable, str(self.root / ".github/scripts/again.py")], cwd=self.root.parent, env=self.environment | {"FAIL": fail}, capture_output=True, text=True, timeout=60)
+
+    def test_it_says_what_it_built(self):
+        # What an earlier build left behind is not taken along.
+        (self.root / "build/release/api").mkdir(parents=True)
+        (self.root / "build/release/api/left.dll").write_text("left")
+        done = self.run_it()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.count("\n"), 1, done.stdout)
+        name, _, listed = done.stdout.strip().partition("=")
+        self.assertEqual(name, "files")
+        self.assertEqual(sorted(json.loads(listed)), ["api/Platform.Api.dll", "certificates/a.pem", "google/Platform.Google.dll", "healer/Platform.HealerAws.dll",
+                                                      "lambda/Platform.Lambda.dll", "licenses/LICENSE", "licenses/NOTICE", "licenses/a.txt", "worker/Platform.Worker.dll"])
+
+    def test_it_builds_as_the_tests_do(self):
+        self.assertEqual(self.run_it().returncode, 0)
+        calls = self.calls.read_text().splitlines()
+        tests = (look.ROOT / ".github/scripts/tests.sh").read_text(encoding="utf-8")
+        self.assertIn('dotnet publish "$project" --configuration Release --verbosity quiet --artifacts-path build/r --output "build/release/$part"\n', tests)
+        self.assertEqual(calls[:5], [f"CI=true dotnet publish src/{name} --configuration Release --verbosity quiet --artifacts-path build/r --output build/release/{part}" for part, name in look.PROGRAMS.items()])
+        self.assertEqual(len(calls), 6)
+        self.assertTrue(calls[5].startswith("docker build "), calls[5])
+        parts = " ".join(look.PROGRAMS)
+        self.assertIn(f"for part in {parts}; do", tests)
+
+    def test_nothing_is_said_when_a_build_fails(self):
+        done = self.run_it(fail="src/Platform.Google")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(done.stdout, "")
+
+
+class Pinned(unittest.TestCase):
+    """The SDK and the base of the image are of one release of .NET, and no other SDK is taken."""
+
+    # From https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json: the runtime that each SDK came with.
+    CAME_WITH = {"10.0.405": "10.0.16"}
+    # From the same list: the day on which each version of .NET was released.
+    RELEASED = {"10.0.16": "2026-12-08"}
+
+    def test_global_json_and_the_dockerfile_agree(self):
+        sdk = json.loads((look.ROOT / "global.json").read_text(encoding="utf-8"))["sdk"]
+        self.assertEqual(sdk["rollForward"], "disable")
+        line = next(line for line in (look.ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines() if line.startswith("FROM "))
+        self.assertEqual(look.FROM.fullmatch(line).group(3), self.CAME_WITH.get(sdk["version"]))
+
+
+def logging_declarations(files):
+    """Where the declarations stand that hold a [LoggerMessage], by project. files: the text of each file by its path below src."""
+    found = {}
+    for name, text in files.items():
+        declaration = None
+        for number, line in enumerate(text.splitlines()):
+            if re.match(r"[\w ]*\b(class|struct|record|interface)\s+\w", line.strip()):
+                declaration = (name, number)
+            elif line.strip().startswith("[LoggerMessage"):
+                found.setdefault(name.partition("/")[0], set()).add(declaration)
+    return found
+
+
+class Logging(unittest.TestCase):
+    """The generator of .NET 10.0 writes the declarations that hold a [LoggerMessage] in another order at each build. With more
+    than one in a project two builds give other bytes, and often only by chance: so it is looked for in the sources."""
+
+    def test_one_declaration_in_each_project(self):
+        root = look.ROOT / "src"
+        files = {path.relative_to(root).as_posix(): path.read_text(encoding="utf-8-sig") for path in root.rglob("*.cs") if not {"bin", "obj"} & set(path.parts)}
+        found = logging_declarations(files)
+        self.assertIn("Platform.Data", found)
+        self.assertEqual({project: sorted(places) for project, places in found.items() if len(places) > 1}, {})
+
+    def test_a_second_one_is_seen(self):
+        one = "static partial class Log\n{\n    [LoggerMessage(\"a\")]\n    static partial void A();\n\n    [LoggerMessage(\"b\")]\n    static partial void B();\n}\n"
+        self.assertEqual(len(logging_declarations({"P/Log.cs": one})["P"]), 1)
+        for what, files in {"in the same file": {"P/Log.cs": one + one}, "in another file": {"P/Log.cs": one, "P/Other.cs": "public sealed partial class Other(int one)\n{\n    [LoggerMessage(\"c\")]\n    partial void C();\n}\n"}}.items():
+            with self.subTest(what):
+                self.assertEqual(len(logging_declarations(files)["P"]), 2)
+
+
+class Stale(unittest.TestCase):
+    """stale.py, with a list of releases that is made up."""
+
+    TODAY = datetime.date(2027, 2, 1)
+
+    def look(self, *releases, pinned="10.0.16", data=None, released=datetime.date(2027, 1, 1)):
+        listed = [{"release-version": version, "release-date": date, "security": security} for version, date, security in (("10.0.16", "2026-12-08", True), *releases)]
+        data = json.dumps({"releases": listed}).encode() if data is None else data
+
+        def fetch():
+            if isinstance(data, Exception):
+                raise data
+            return data
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            done = stale.check(pinned, released, self.TODAY, fetch)
+        return done, out.getvalue()
+
+    def test_up_to_date(self):
+        done, said = self.look()
+        self.assertEqual(done, 0, said)
+        self.assertNotIn("::warning::", said)
+
+    def test_a_security_release_for_longer_than_two_weeks(self):
+        done, said = self.look(("10.0.17", "2027-01-17", True), ("10.0.18", "2027-01-30", True))
+        self.assertEqual(done, 1, said)
+        self.assertIn("since 2027-01-17. The newest is 10.0.18.", said)
+
+    def test_two_weeks_are_given(self):
+        done, said = self.look(("10.0.17", "2027-01-18", True))
+        self.assertEqual(done, 0, said)
+        self.assertIn("::warning::", said)
+
+    def test_what_is_no_security_release_or_older_or_a_preview_does_not_count(self):
+        for release in (("10.0.17", "2027-01-01", False), ("10.0.15", "2026-11-10", True), ("10.0.17-rc.1", "2027-01-01", True), ("10.0.9", "2026-06-09", True)):
+            with self.subTest(release):
+                self.assertEqual(self.look(release)[0], 0)
+
+    def test_the_list_cannot_be_read(self):
+        for data in (urllib.error.URLError("no way there"), TimeoutError(), ConnectionResetError(), b"<html>away for a moment</html>"):
+            with self.subTest(data):
+                done, said = self.look(data=data)
+                self.assertEqual(done, 0, said)
+                self.assertIn("::warning::", said)
+
+    def test_a_list_that_cannot_be_read_and_an_old_pin(self):
+        gone = urllib.error.URLError("no way there")
+        # TODAY is 1 February: 60 days back is 3 December.
+        self.assertEqual(self.look(data=gone, released=datetime.date(2026, 12, 3))[0], 0)
+        done, said = self.look(data=gone, released=datetime.date(2026, 12, 2))
+        self.assertEqual(done, 1, said)
+        self.assertIn("::error::", said)
+        # With a list that can be read, the age of the pin alone says nothing.
+        self.assertEqual(self.look(released=datetime.date(2026, 1, 1))[0], 0)
+
+    def test_a_list_that_says_nothing_about_us(self):
+        for data in (b"{}", b"[]", json.dumps({"releases": []}).encode(), json.dumps({"releases": [{"version": "10.0.16"}]}).encode()):
+            with self.subTest(data):
+                self.assertEqual(self.look(data=data)[0], 1)
+        self.assertEqual(self.look(pinned="10.0.99")[0], 1)
+
+    def test_what_is_pinned_here(self):
+        version = Pinned.CAME_WITH[json.loads((look.ROOT / "global.json").read_text(encoding="utf-8"))["sdk"]["version"]]
+        self.assertEqual(stale.pinned(), (version, datetime.date.fromisoformat(Pinned.RELEASED[version])))
+
+    def test_no_release_date_for_the_pin(self):
+        line = "FROM mcr.microsoft.com/dotnet/aspnet:10.0.16-noble-chiseled@sha256:" + "0" * 64
+        self.assertEqual(stale.pinned("# .NET 10.0.16 was released on 2026-12-08.\n" + line)[1], datetime.date(2026, 12, 8))
+        for text in (line, "# .NET 10.0.15 was released on 2026-11-10.\n" + line):
+            with self.subTest(text), self.assertRaises(look.Refused):
+                stale.pinned(text)
 
 
 class Looked(unittest.TestCase):

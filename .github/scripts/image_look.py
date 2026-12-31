@@ -2,6 +2,7 @@
 
   image_look.py IMAGE.tar COMMIT             checks it, and prints the two fingerprints that the next jobs need
   image_look.py IMAGE.tar --contents FILE    checks a list of contents (SPDX) against the packages that are locked
+  image_look.py IMAGE.tar --same LIST        checks that /app holds, byte for byte, what a second build listed (again.py)
 
 What it does not check: whether the programs do what they should. That is what the tests are for.
 """
@@ -341,6 +342,38 @@ def check_contents(contents, locks):
     return len(debs), len(nugets)
 
 
+def listed(folder):
+    """Each file of a folder that holds what /app is to hold, with its fingerprint."""
+    result = {}
+    for path in pathlib.Path(folder).rglob("*"):
+        need(not path.is_symlink() and (path.is_file() or path.is_dir()), f"{path} is not a plain file.")
+        if path.is_file():
+            result[path.relative_to(folder).as_posix()] = fingerprint(path.read_bytes())
+    need(result, f"There is no file in {folder}.")
+    return dict(sorted(result.items()))
+
+
+def check_same(path, again):
+    """The files under /app of the image, layer over layer, against the list of the second build."""
+    with contextlib.suppress(ValueError):
+        again = json.loads(again)
+    need(isinstance(again, dict) and again, "There is no list of the second build.")
+    files = {}
+    with contextlib.closing(Image(path)) as image:
+        for number in range(len(image.layers)):
+            layer = image.layer(number)
+            for member in layer:
+                name = member.name.removeprefix("./")
+                if name.startswith("app/") and not member.isdir():
+                    need(member.isfile() and ".wh." not in name, f"{name} is not a plain file.")
+                    files[name.removeprefix("app/")] = fingerprint(layer.extractfile(member).read())
+    differences = [f"only in the image: {name}" for name in sorted(files.keys() - again.keys())]
+    differences += [f"only in the second build: {name}" for name in sorted(again.keys() - files.keys())]
+    differences += [f"other bytes: {name}" for name in sorted(files.keys() & again.keys()) if files[name] != again[name]]
+    need(not differences, "\n  ".join(["The two builds are not the same.", *differences]))
+    return len(files)
+
+
 def look(path, commit, base, locks):
     with contextlib.closing(Image(path)) as image:
         check_settings(image, base, commit)
@@ -358,6 +391,9 @@ def main(arguments):
         if len(arguments) == 3 and arguments[1] == "--contents":
             debs, nugets = check_contents(json.loads(pathlib.Path(arguments[2]).read_text(encoding="utf-8")), locked())
             print(f"The list names {debs} packages of Ubuntu and {nugets} of .NET.", file=sys.stderr)
+            return 0
+        if len(arguments) == 3 and arguments[1] == "--same":
+            print(f"Both builds gave the same {check_same(arguments[0], arguments[2])} files.", file=sys.stderr)
             return 0
         if len(arguments) != 2 or not re.fullmatch(r"[0-9a-f]{40}", arguments[1]):
             print(__doc__, file=sys.stderr)

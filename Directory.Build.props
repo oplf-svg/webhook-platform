@@ -10,6 +10,9 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
     <NuGetAuditMode>all</NuGetAuditMode>
+    <!-- On GitHub the folder of the build does not get into the program files, so two builds of a commit give the same bytes.
+         Not the tests: they find the repo by the paths of their sources. -->
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true' and '$(MSBuildProjectName)' != 'Platform.Tests'">true</ContinuousIntegrationBuild>
     <!-- The places where a process kills itself exist only in test builds. -->
     <DefineConstants Condition="'$(Faults)' == 'true'">$(DefineConstants);FAULTS</DefineConstants>
   </PropertyGroup>
