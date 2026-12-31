@@ -105,7 +105,7 @@ public sealed class ReadinessTests
     }
 
     [Fact]
-    public async Task A_question_without_an_answer_is_a_no_for_all_after_five_seconds()
+    public async Task A_question_without_an_answer_is_a_no_after_five_seconds_and_cancelled_after_twelve()
     {
         var database = new Asked();
         var ready = database.Readiness();
@@ -115,6 +115,16 @@ public sealed class ReadinessTests
 
         database.Clock.Go(1);
         Assert.All(await Task.WhenAll(all).WaitAsync(Patience), Assert.False);
+        Assert.False(database.Given.IsCancellationRequested);
+
+        // Who comes meanwhile waits for the same question.
+        database.Clock.Go(3);
+        var joining = ready.AskAsync();
+        database.Clock.Go(3);
+        Assert.False(joining.IsCompleted);
+        database.Clock.Go(1);
+        Assert.False(await joining.WaitAsync(Patience));
+        Assert.True(database.Given.IsCancellationRequested || await Cancelled(database.Given), "the question was not cancelled");
         Assert.Equal(1, database.Questions);
         Assert.IsType<TimeoutException>(Assert.Single(database.Said));
 
@@ -131,26 +141,61 @@ public sealed class ReadinessTests
     }
 
     [Fact]
-    public async Task While_an_unanswered_question_is_still_ending_it_is_a_no_and_no_other_is_asked()
+    public async Task A_first_question_that_takes_eight_seconds_makes_the_next_one_ready()
     {
         var database = new Asked();
         var ready = database.Readiness();
         var first = ready.AskAsync();
         database.Clock.Go(5);
         Assert.False(await first.WaitAsync(Patience));
-        Assert.True(database.Given.IsCancellationRequested || await Cancelled(database.Given), "the question was not cancelled");
+
+        database.Clock.Go(3);
+        Assert.False(database.Given.IsCancellationRequested, "a slow start is cancelled before it can finish");
+        database.Answer();
+        Assert.True(await ready.AskAsync().WaitAsync(Patience));
+        Assert.Equal((1, 1), (database.Questions, database.Said.Count));
+    }
+
+    [Fact]
+    public async Task While_a_cancelled_question_is_still_ending_it_is_a_no_and_no_other_is_asked()
+    {
+        var database = new Asked();
+        var ready = database.Readiness();
+        await CancelledWithoutAnswer(database, ready);
 
         database.LeaveUnanswered();
-        database.Clock.Go(60);
+        database.Clock.Go(3);
         Assert.False(await Kept(ready));
-        Assert.Equal((1, 1), (database.Questions, database.Said.Count));
+        Assert.Equal(1, database.Questions);
 
         // It has ended, so the next one is asked.
         database.Asks[0].SetCanceled();
         var next = await NextQuestion(database, ready);
         database.Answer();
         Assert.True(await next.WaitAsync(Patience));
-        Assert.Single(database.Said);
+    }
+
+    [Fact]
+    public async Task A_cancelled_question_that_does_not_end_is_said_once()
+    {
+        var database = new Asked();
+        var ready = database.Readiness();
+        await CancelledWithoutAnswer(database, ready);
+
+        await Until(() =>
+        {
+            database.Clock.Go();
+            return database.Said.Count > 1;
+        });
+        for (var i = 0; i < 5; i++)
+        {
+            database.Clock.Go(60);
+            Assert.False(await Kept(ready));
+        }
+
+        await Task.Delay(100);
+        Assert.Equal((1, 2), (database.Questions, database.Said.Count));
+        Assert.Contains("has not ended", database.Said[1].Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -158,12 +203,8 @@ public sealed class ReadinessTests
     {
         var database = new Asked();
         var ready = database.Readiness();
-        var first = ready.AskAsync();
-        database.Clock.Go(5);
-        Assert.False(await first.WaitAsync(Patience));
+        await CancelledWithoutAnswer(database, ready);
 
-        database.Clock.Go(1);
-        Assert.False(await Kept(ready));
         database.Asks[0].SetResult();
         await Task.Delay(100);
         Assert.False(await Kept(ready));
@@ -185,6 +226,19 @@ public sealed class ReadinessTests
         await Task.Delay(100);
         Assert.Equal(2, database.Said.Count);
         Assert.Same(late, database.Said[1]);
+    }
+
+    /// <summary>A question that has had its five seconds, and then the rest of its time, without ending.</summary>
+    static async Task CancelledWithoutAnswer(Asked database, Platform.Api.Readiness ready)
+    {
+        var first = ready.AskAsync();
+        database.Clock.Go(5);
+        Assert.False(await first.WaitAsync(Patience));
+        database.Clock.Go(3);
+        var joining = ready.AskAsync();
+        database.Clock.Go(4);
+        Assert.False(await joining.WaitAsync(Patience));
+        Assert.True(database.Given.IsCancellationRequested || await Cancelled(database.Given), "the question was not cancelled");
     }
 
     [Fact]
@@ -230,6 +284,7 @@ public sealed class ReadinessTests
             await asked.Task.WaitAsync(Patience);
             clock.Go(5);
             Assert.False(await answer.WaitAsync(Patience));
+            clock.Go(7);
 
             // The pool has one place, so this opens only when the question has let go of it.
             await using var connection = await source.OpenConnectionAsync().AsTask().WaitAsync(Patience);
