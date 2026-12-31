@@ -1,9 +1,11 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.Extensions.DependencyInjection;
+using Platform.Data;
 using Xunit;
 
 namespace Platform.Tests;
@@ -60,7 +62,7 @@ public sealed class ReadinessTests
         var database = new Asked();
         var ready = database.Readiness();
         var first = ready.AskAsync();
-        database.Clock.Go(60);
+        database.Clock.Go(4);
         var second = ready.AskAsync();
         database.Answer();
         Assert.True(await first);
@@ -102,6 +104,228 @@ public sealed class ReadinessTests
         Assert.Empty(database.Said);
     }
 
+    [Fact]
+    public async Task A_question_without_an_answer_is_a_no_for_all_after_five_seconds()
+    {
+        var database = new Asked();
+        var ready = database.Readiness();
+        var all = Enumerable.Range(0, 100).Select(_ => ready.AskAsync()).ToList();
+        database.Clock.Go(4);
+        Assert.DoesNotContain(all, one => one.IsCompleted);
+
+        database.Clock.Go(1);
+        Assert.All(await Task.WhenAll(all).WaitAsync(Patience), Assert.False);
+        Assert.Equal(1, database.Questions);
+        Assert.IsType<TimeoutException>(Assert.Single(database.Said));
+
+        // The no is kept like any other, and then, once the first question has ended, the database is asked again.
+        database.Asks[0].SetCanceled();
+        database.Clock.Go(1);
+        Assert.False(await Kept(ready));
+        database.LeaveUnanswered();
+        database.Clock.Go(1);
+        var again = await NextQuestion(database, ready);
+        Assert.Equal(2, database.Questions);
+        database.Asks[1].SetResult();
+        Assert.True(await again.WaitAsync(Patience));
+    }
+
+    [Fact]
+    public async Task While_an_unanswered_question_is_still_ending_it_is_a_no_and_no_other_is_asked()
+    {
+        var database = new Asked();
+        var ready = database.Readiness();
+        var first = ready.AskAsync();
+        database.Clock.Go(5);
+        Assert.False(await first.WaitAsync(Patience));
+        Assert.True(database.Given.IsCancellationRequested || await Cancelled(database.Given), "the question was not cancelled");
+
+        database.LeaveUnanswered();
+        database.Clock.Go(60);
+        Assert.False(await Kept(ready));
+        Assert.Equal((1, 1), (database.Questions, database.Said.Count));
+
+        // It has ended, so the next one is asked.
+        database.Asks[0].SetCanceled();
+        var next = await NextQuestion(database, ready);
+        database.Answer();
+        Assert.True(await next.WaitAsync(Patience));
+        Assert.Single(database.Said);
+    }
+
+    [Fact]
+    public async Task A_late_yes_does_not_take_the_place_of_the_no()
+    {
+        var database = new Asked();
+        var ready = database.Readiness();
+        var first = ready.AskAsync();
+        database.Clock.Go(5);
+        Assert.False(await first.WaitAsync(Patience));
+
+        database.Clock.Go(1);
+        Assert.False(await Kept(ready));
+        database.Asks[0].SetResult();
+        await Task.Delay(100);
+        Assert.False(await Kept(ready));
+        Assert.Equal((1, 1), (database.Questions, database.Said.Count));
+    }
+
+    [Fact]
+    public async Task A_failure_that_comes_after_the_no_is_said_once()
+    {
+        var database = new Asked();
+        var ready = database.Readiness();
+        var first = ready.AskAsync();
+        database.Clock.Go(5);
+        Assert.False(await first.WaitAsync(Patience));
+
+        var late = new InvalidOperationException("late");
+        database.Asks[0].SetException(late);
+        await Until(() => database.Said.Count > 1);
+        await Task.Delay(100);
+        Assert.Equal(2, database.Said.Count);
+        Assert.Same(late, database.Said[1]);
+    }
+
+    [Fact]
+    public async Task A_failure_that_comes_while_the_no_is_said_is_said_too()
+    {
+        var clock = new TimerClock();
+        var work = new TaskCompletionSource();
+        var late = new InvalidOperationException("late");
+        var said = new List<Exception>();
+        var ready = new Platform.Api.Readiness(
+            _ => work.Task,
+            problem =>
+            {
+                said.Add(problem);
+                // It fails at the very moment when the no is said.
+                work.TrySetException(late);
+            },
+            clock);
+        var first = ready.AskAsync();
+        clock.Go(5);
+        Assert.False(await first.WaitAsync(Patience));
+        await Until(() => said.Count > 1);
+        Assert.Same(late, said[1]);
+    }
+
+    [Fact]
+    public async Task A_question_to_a_database_that_sends_without_end_is_cancelled_and_gives_its_connection_back()
+    {
+        // In place of the database: it signs anybody in, and to a question it sends a notice that never ends, byte by byte.
+        using var database = new TcpListener(IPAddress.Loopback, 0);
+        database.Start();
+        using var stop = new CancellationTokenSource();
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var serving = SendWithoutEnd(database, asked, stop.Token);
+        var clock = new TimerClock();
+        var port = ((IPEndPoint)database.LocalEndpoint).Port;
+        await using var source = Database.OpenWithPassword(
+            $"Host=127.0.0.1;Port={port};Username=nobody;Password=nothing;SSL Mode=Disable;GSS Encryption Mode=Disable;Server Compatibility Mode=NoTypeLoading;Maximum Pool Size=1", "api");
+        try
+        {
+            var ready = new Platform.Api.Readiness(new Inbox(source).AskAsync, _ => { }, clock);
+            var answer = ready.AskAsync();
+            await asked.Task.WaitAsync(Patience);
+            clock.Go(5);
+            Assert.False(await answer.WaitAsync(Patience));
+
+            // The pool has one place, so this opens only when the question has let go of it.
+            await using var connection = await source.OpenConnectionAsync().AsTask().WaitAsync(Patience);
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            database.Stop();
+            await serving;
+        }
+    }
+
+    static async Task SendWithoutEnd(TcpListener database, TaskCompletionSource asked, CancellationToken stop)
+    {
+        var all = new List<Task>();
+        try
+        {
+            while (true)
+                all.Add(Serve(await database.AcceptTcpClientAsync(stop)));
+        }
+        catch (Exception problem) when (problem is OperationCanceledException or SocketException or ObjectDisposedException)
+        {
+        }
+
+        await Task.WhenAll(all);
+
+        async Task Serve(TcpClient one)
+        {
+            using var _ = one;
+            try
+            {
+                var stream = one.GetStream();
+                var heard = new byte[4096];
+                await stream.ReadAtLeastAsync(heard, 1, cancellationToken: stop);
+                // Signed in, the key for cancelling, ready for a question.
+                await stream.WriteAsync(new byte[] { (byte)'R', 0, 0, 0, 8, 0, 0, 0, 0, (byte)'K', 0, 0, 0, 12, 0, 0, 0, 1, 0, 0, 0, 1 }, stop);
+                foreach (var setting in (string[])["server_version\017.0", "client_encoding\0UTF8", "standard_conforming_strings\0on", "integer_datetimes\0on", "TimeZone\0UTC"])
+                {
+                    var text = Encoding.ASCII.GetBytes(setting + '\0');
+                    await stream.WriteAsync(new byte[] { (byte)'S', 0, 0, 0, (byte)(4 + text.Length) }, stop);
+                    await stream.WriteAsync(text, stop);
+                }
+
+                await stream.WriteAsync(new byte[] { (byte)'Z', 0, 0, 0, 5, (byte)'I' }, stop);
+                if (await stream.ReadAsync(heard, stop) == 0)
+                    return;
+                asked.TrySetResult();
+                await stream.WriteAsync(new byte[] { (byte)'N', 0, 0, 3, 0 }, stop);
+                while (true)
+                {
+                    await Task.Delay(200, stop);
+                    await stream.WriteAsync(new byte[] { (byte)'S' }, stop);
+                }
+            }
+            catch (Exception problem) when (problem is OperationCanceledException or IOException)
+            {
+            }
+        }
+    }
+
+    static async Task<bool> Cancelled(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(Patience, token);
+            return false;
+        }
+        catch (OperationCanceledException)
+        {
+            return true;
+        }
+    }
+
+    static async Task Until(Func<bool> so)
+    {
+        for (var i = 0; i < 1000 && !so(); i++)
+            await Task.Delay(10);
+        Assert.True(so());
+    }
+
+    /// <summary>Asks until the database is asked again, which is soon after the question before has ended.</summary>
+    static async Task<Task<bool>> NextQuestion(Asked database, Platform.Api.Readiness ready)
+    {
+        var before = database.Questions;
+        Task<bool>? asking = null;
+        await Until(() =>
+        {
+            asking = ready.AskAsync();
+            return database.Questions > before;
+        });
+        return asking!;
+    }
+
+    /// <summary>For what has to come at once: a test that waits in vain fails and does not hang.</summary>
+    static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
+
     /// <summary>The answer that is there without a new question. A test that waited for a new one would hang.</summary>
     static Task<bool> Kept(Platform.Api.Readiness ready)
     {
@@ -110,27 +334,99 @@ public sealed class ReadinessTests
         return answer;
     }
 
+    /// <summary>A clock that stands until the test moves it, and then rings what is due.</summary>
+    sealed class TimerClock : TimeProvider
+    {
+        readonly List<Ringing> _timers = [];
+        long _now;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => Volatile.Read(ref _now);
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new Ringing(this, () => callback(state));
+            timer.Change(dueTime, period);
+            return timer;
+        }
+
+        public void Go(int seconds = 1)
+        {
+            List<Ringing> due;
+            lock (_timers)
+            {
+                _now += TimeSpan.FromSeconds(seconds).Ticks;
+                due = _timers.Where(timer => timer.Due <= _now).ToList();
+                _timers.RemoveAll(due.Contains);
+            }
+
+            due.ForEach(timer => timer.Ring());
+        }
+
+        sealed class Ringing(TimerClock clock, Action ring) : ITimer
+        {
+            public long Due { get; private set; }
+
+            public Action Ring { get; } = ring;
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                lock (clock._timers)
+                {
+                    clock._timers.Remove(this);
+                    if (dueTime != Timeout.InfiniteTimeSpan)
+                    {
+                        Due = clock._now + dueTime.Ticks;
+                        clock._timers.Add(this);
+                    }
+                }
+
+                return true;
+            }
+
+            public void Dispose() => Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
+    }
+
     /// <summary>A database that answers when the test says so.</summary>
     sealed class Asked
     {
         TaskCompletionSource _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public HandClock Clock { get; } = new();
+        public TimerClock Clock { get; } = new();
 
         public int Questions { get; private set; }
 
         public List<Exception> Said { get; } = [];
 
+        /// <summary>What answers each question, in the order they were asked.</summary>
+        public List<TaskCompletionSource> Asks { get; } = [];
+
+        /// <summary>What the last question was given to hear that it is over.</summary>
+        public CancellationToken Given { get; private set; }
+
         public Platform.Api.Readiness Readiness() => new(
-            () =>
+            cancel =>
             {
+                Given = cancel;
                 Questions++;
                 // Whoever asks again before the answer gets the same one, so that a mistake fails a test and does not hang it.
                 if (_answer.Task.IsCompleted)
                     _answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                Asks.Add(_answer);
                 return _answer.Task;
             },
             Said.Add, Clock);
+
+        /// <summary>The next question gets an answer of its own, although this one has none yet.</summary>
+        public void LeaveUnanswered() => _answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public void Answer(Exception? problem = null)
         {
@@ -174,7 +470,7 @@ public sealed class ReadinessTests
         await File.WriteAllTextAsync(feeds, $$"""{"feeds":[{"name":"north-web","shop":"north","secrets":["{{Sender.Written(Sender.NewSecret())}}"]}]}""");
         try
         {
-            var clock = new HandClock();
+            var clock = new TimerClock();
             var port = ((IPEndPoint)database.LocalEndpoint).Port;
             await using var app = Platform.Api.Api.Build(
                 [$"--PLATFORM_DATABASE=Host=127.0.0.1;Port={port};Username=nobody;Password=nothing;SSL Mode=Disable;GSS Encryption Mode=Disable", "--PLATFORM_DATABASE_SIGN_IN=password", $"--PLATFORM_FEEDS={feeds}", "--urls=http://127.0.0.1:0"], clock);

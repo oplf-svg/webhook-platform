@@ -37,10 +37,10 @@ public sealed class Inbox(NpgsqlDataSource source)
     public void ReadyToWork() => _ = (_setAside.Value, _claim.Value, _finish.Value, _giveBack.Value);
 
     /// <summary>Asks for the table itself, because a database without it answers too.</summary>
-    public async Task AskAsync()
+    public async Task AskAsync(CancellationToken cancel)
     {
         await using var command = source.CreateCommand("select exists (select from inbox)");
-        await command.ExecuteScalarAsync();
+        await command.ExecuteScalarAsync(cancel);
     }
 
     public async Task<Stored> StoreAsync(string feed, string eventId, string shop, byte[] body)

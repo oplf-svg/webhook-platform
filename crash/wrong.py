@@ -405,7 +405,10 @@ def wrong_code():
         change("ready.every_time", "Each question about readiness reaches the database, one after the other", (quick,), "src/Platform.Api/Readiness.cs", ("_current.Result.Ready ? Yes : No", "TimeSpan.Zero")),
         change("ready.not_shared", "Those who ask about readiness at once do not wait for one question", (quick,), "src/Platform.Api/Readiness.cs", ("(_current.IsCompleted && (", "!_current.IsCompleted || ((")),
         change("ready.no_as_long", "A database that is back is noticed as late as one that is lost", (quick,), "src/Platform.Api/Readiness.cs", ("_current.Result.Ready ? Yes : No", "Yes")),
-        change("ready.yes_for_ever", "A lost database is not noticed: the yes is kept for hours", (quick,), "src/Platform.Api/Readiness.cs", ("TimeSpan.FromSeconds(5);", "TimeSpan.FromHours(5);")),
+        change("ready.yes_for_ever", "A lost database is not noticed: the yes is kept for hours", (quick,), "src/Platform.Api/Readiness.cs", ("Yes = TimeSpan.FromSeconds(5);", "Yes = TimeSpan.FromHours(5);")),
+        change("ready.waits_as_long", "A question about readiness without an answer is not ended with a no after its time", (quick,), "src/Platform.Api/Readiness.cs", ("await work.WaitAsync(Longest, clock);", "await work;")),
+        change("ready.never_cancelled", "A question about readiness that has had its no is not cancelled", (quick,), "src/Platform.Api/Readiness.cs", ("over.CancelAsync()", "Task.CompletedTask")),
+        change("ready.another_beside_it", "Another question about readiness is asked while the one before is still ending", (quick,), "src/Platform.Api/Readiness.cs", ("_ending is { IsCompleted: false }", "_ending is { IsCompleted: false, IsCompletedSuccessfully: true }")),
         # How it is run.
         change("migrate.takes_any_change", "A file of tables may change after it was applied", (quick,), "src/Platform.Data/Migrator.cs", ("else if (known != hash)", "else if (known.Length == 0)")),
         change("ready.without_its_tables", "It says that it is ready without its tables", (quick,), "src/Platform.Data/Inbox.cs", ("select exists (select from inbox)", "select 1")),
