@@ -21,6 +21,8 @@ import psycopg
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
 IMAGE = (ROOT / ".github" / "postgres-image").read_text(encoding="utf-8").strip()
+# What every shop has of most things: more than anybody wants.
+PLENTY = 1_000_000
 
 
 def wait_until(what, check, seconds=30.0, pause=0.05, saw=None):
@@ -63,7 +65,9 @@ class Postgres:
         self.password = secrets.token_hex(16)
 
     def start(self):
-        docker("run", "--detach", "--name", self.name, "--env", f"POSTGRES_PASSWORD={self.password}", "--publish", f"127.0.0.1:{self.port}:5432", IMAGE, "-c", "max_connections=200")
+        # With the moment of each commit, so that the orders can be put into the order in which they were decided.
+        docker("run", "--detach", "--name", self.name, "--env", f"POSTGRES_PASSWORD={self.password}", "--publish", f"127.0.0.1:{self.port}:5432", IMAGE,
+               "-c", "max_connections=200", "-c", "track_commit_timestamp=on")
         self.wait()
 
     def wait(self):
@@ -233,9 +237,9 @@ class Process:
 
 
 class World:
-    """A fresh database with the tables, and as many processes as a test wants."""
+    """A fresh database with the tables and some stock, and as many processes as a test wants."""
 
-    def __init__(self, postgres, folder, feeds, *, build, net=False, **settings):
+    def __init__(self, postgres, folder, feeds, *, build, net=False, stock=None, **settings):
         self.postgres = postgres
         self.folder = folder
         self.feeds = feeds
@@ -256,6 +260,10 @@ class World:
         self.feeds_file.write_text(json.dumps({"feeds": [{"name": feed.name, "shop": feed.shop, "secrets": [feed.written()]} | ({"scheme": "github"} if feed.scheme == "github" else {}) for feed in feeds]}), encoding="utf-8")
         migrate = self._start("migrate", "worker", ["migrate"], [])
         assert migrate.wait() == 0, migrate.log.read_text(encoding="utf-8")
+        # What each shop has when it begins, by shop and item.
+        self.stocked = {(shop, sku): PLENTY for shop in sorted({feed.shop for feed in feeds}) for sku in ("BOX-S", "BOX-M", "BAG", "POISON")} | (stock or {})
+        with postgres.connect(self.database) as admin, admin.cursor() as cursor:
+            cursor.executemany("insert into stock (shop, sku, pieces) values (%s, %s, %s)", [(*item, pieces) for item, pieces in self.stocked.items()])
         self.net = net
         if not net:
             # Without the safety net only the inbox decides. See docs/contract.md.
@@ -414,7 +422,18 @@ class Waker(threading.Thread):
         self.due = {}
         # Those that have gone on again, and those that were not stopped after all. Of the latter there must not be any.
         self.woken, self.awake = set(), []
+        # When each stop was written, as long as it is the last line of its file.
+        self.seen_at = {}
         self._over = threading.Event()
+
+    def when(self):
+        """When each fault happened: (point, action, time). A process that was stopped can die of another one later."""
+        found = []
+        for path in self.world.faults.iterdir():
+            lines = path.read_text(encoding="utf-8").split("\n")[:-1]
+            # A file is written to for the last time when its last fault happens.
+            found += [(*line.split(" "), self.seen_at.get((int(path.name), line), path.stat().st_mtime)) for line in lines]
+        return sorted(found, key=lambda one: one[2])
 
     def stopped(self):
         """The processes that are stopped at this moment."""
@@ -426,6 +445,8 @@ class Waker(threading.Thread):
             for pid, point, action in set(self.world.reached()) - seen:
                 seen.add((pid, point, action))
                 if action == "stop":
+                    with contextlib.suppress(OSError):
+                        self.seen_at[pid, f"{point} {action}"] = (self.world.faults / str(pid)).stat().st_mtime
                     self.times[point] += 1
                     after_the_database = self.times[point] % 2 == 1
                     seconds = (4, 5.5) if point == "worker.after_claim" else (7, 9) if after_the_database else (2, 4)

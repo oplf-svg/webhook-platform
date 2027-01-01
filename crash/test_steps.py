@@ -124,7 +124,7 @@ def test_6_the_api_is_killed(world, sent, make_sender, feeds, point, answer):
     check(world, sent)
 
 
-@pytest.mark.parametrize("point", ["worker.after_claim", "worker.after_mark", "worker.after_effect", "worker.after_commit"])
+@pytest.mark.parametrize("point", ["worker.after_claim", "worker.after_mark", "worker.after_reserve", "worker.after_effect", "worker.after_commit"])
 def test_7_the_worker_is_killed(world, sent, make_sender, feeds, point):
     world.api()
     doomed = world.worker("doomed", [f"{point}:kill:3"])
@@ -188,7 +188,7 @@ def test_8_a_worker_stops_for_longer_than_its_claim(world, sent, make_sender, fe
     check(world, sent)
 
 
-@pytest.mark.parametrize("point", ["worker.after_mark", "worker.after_effect"])
+@pytest.mark.parametrize("point", ["worker.after_mark", "worker.after_reserve", "worker.after_effect"])
 def test_9_a_worker_stops_in_its_transaction(world, sent, make_sender, feeds, point):
     world.api()
     slow = world.worker("slow", [f"{point}:stop:1"])
@@ -436,6 +436,210 @@ def test_18_two_channels_use_the_same_number(make_world, sent, make_sender, feed
     check(world, sent)
 
 
+# What happens when it runs out. The numbers are those of the table in docs/contract-stock.md.
+
+def verdicts(world, sku):
+    return dict(world.ask("select verdict, count(*) from orders where sku = %s group by verdict", sku))
+
+
+@pytest.mark.parametrize("buyers", [2, 10, 50])
+def test_stock_1_many_want_the_last_piece(make_world, sent, make_sender, feeds, buyers):
+    world = make_world(stock={("north", "LAST"): 1}, PLATFORM_LOOPS="8")
+    world.api()
+    sender = make_sender(world)
+    # On two channels, and all of them are there before anybody works on them.
+    for number in range(buyers):
+        sender.deliver(order(feeds[number % 2], f"N-{number}", sku="LAST"))
+    world.worker("worker-a")
+    world.worker("worker-b")
+    check(world, sent)
+    assert verdicts(world, "LAST") == {"accepted": 1, "sold_out": buyers - 1}
+
+
+def test_stock_2_nobody_gets_a_part(make_world, sent, make_sender, feeds):
+    world = make_world(stock={("north", "FEW"): 7}, PLATFORM_LOOPS="8")
+    world.api()
+    sender = make_sender(world)
+    for number in range(30):
+        sender.deliver(order(feeds[number % 2], f"N-{number}", sku="FEW", quantity=number % 3 + 1))
+    world.worker("worker-a")
+    world.worker("worker-b")
+    check(world, sent)
+    # Ten of them want one piece, so all seven are sold.
+    assert world.one("select sum(quantity) from orders where verdict = 'accepted'") == 7
+
+
+def test_stock_3_sent_again_after_it_has_run_out(make_world, sent, make_sender, feeds):
+    world = make_world(stock={("north", "FEW"): 2})
+    world.api()
+    world.worker()
+    sender = make_sender(world)
+    events = [order(feeds[number % 2], f"N-{number}", sku="FEW", quantity=quantity) for number, quantity in enumerate([3, 2, 1])]
+    for event in events:
+        sender.deliver(event)
+        world.settle()
+    decided = world.ask("select event_id, verdict, offered from orders order by event_id")
+    assert decided == [("evt_N-0", "not_enough", 2), ("evt_N-1", "accepted", None), ("evt_N-2", "sold_out", None)]
+    assert [sender.deliver(event) for event in events] == [200] * 3
+    check(world, sent)
+    assert world.ask("select event_id, verdict, offered from orders order by event_id") == decided
+
+
+def test_stock_5_an_item_that_nobody_knows(make_world, sent, make_sender, feeds):
+    world = make_world(stock={("north", "ONLY-HERE"): 5})
+    world.api()
+    world.worker()
+    sender = make_sender(world)
+    sender.deliver(order(feeds[0], "N-1", sku="NOWHERE", ends="aside"))
+    sender.deliver(order(feeds[2], "N-1", sku="ONLY-HERE", ends="aside"))
+    sender.deliver(order(feeds[0], "N-2", sku="ONLY-HERE"))
+    check(world, sent)
+    # At once, and not after five times.
+    assert world.ask("select distinct attempts, reason from inbox where state = 'aside'") == [(1, "nobody knows the item")]
+
+
+@pytest.mark.parametrize("point", ["worker.after_mark", "worker.after_reserve", "worker.after_effect", "worker.after_commit"])
+def test_stock_7_the_worker_is_killed(make_world, sent, make_sender, feeds, point):
+    world = make_world(stock={("north", "FEW"): 7})
+    world.api()
+    doomed = world.worker("doomed", [f"{point}:kill:3"])
+    sender = make_sender(world)
+    for number in range(12):
+        sender.deliver(order(feeds[number % 2], f"N-{number}", sku="FEW", quantity=number % 3 + 1))
+    assert doomed.wait() == -9
+    assert world.reached() == [(doomed.pid, point, "kill")]
+    world.worker("next")
+    check(world, sent)
+
+
+def test_stock_8_a_worker_comes_back_too_late(make_world, sent, make_sender, feeds):
+    world = make_world(stock={("north", "LAST"): 1})
+    world.api()
+    slow = world.worker("slow", ["worker.after_claim:stop:1"])
+    sender = make_sender(world)
+    sender.deliver(order(feeds[0], "N-1", sku="LAST"))
+    world.wait_for_stop("worker.after_claim")
+    world.worker("fast")
+    world.settle()
+    sender.deliver(order(feeds[1], "N-2", sku="LAST"))
+    world.settle()
+    slow.go_on()
+    wait_until("the slow one notices that it lost its claim", lambda: b"lost its claim" in slow.log.read_bytes())
+    check(world, sent)
+    assert verdicts(world, "LAST") == {"accepted": 1, "sold_out": 1}
+
+
+def test_stock_9_a_worker_stops_while_it_holds_an_item(make_world, sent, make_sender, feeds):
+    # A claim of these tests (1.5 seconds) ends while its worker waits for a row (2 seconds), and then another one could take the
+    # event again as a second attempt that nobody failed. The worker's own claim lasts 30 seconds.
+    world = make_world(stock={("north", "LAST"): 1}, PLATFORM_LEASE_MS="5000")
+    world.api()
+    slow = world.worker("slow", ["worker.after_reserve:stop:1"])
+    sender = make_sender(world)
+    sender.deliver(order(feeds[0], "N-first", sku="LAST"))
+    world.wait_for_stop("worker.after_reserve")
+    start = time.monotonic()
+    world.worker("fast")
+    for number in range(4):
+        sender.deliver(order(feeds[number % 2], f"N-{number}", sku="LAST"))
+    sender.deliver(order(feeds[0], "N-other", sku="BAG"))
+    # Who wants something else waits only while every loop waits at the row: one wait of 2 seconds here, as four loops are busy.
+    wait_until("the order for another item is done", lambda: world.one("select state from inbox where event_id = 'evt_N-other'") == "done", 4)
+    assert world.one("select count(*) from orders where sku = 'LAST'") == 0 and time.monotonic() - start < 5
+    world.settle(25)
+    slow.go_on()
+    wait_until("the slow one notices that it was ended", lambda: b"attempt 1 failed" in slow.log.read_bytes())
+    check(world, sent)
+    assert verdicts(world, "LAST") == {"accepted": 1, "sold_out": 4}
+    # They had to wait, and that was not their fault.
+    assert world.one("select max(attempts) from inbox where event_id <> 'evt_N-first'") == 1
+
+
+def test_stock_10_the_answer_to_a_commit_is_lost(make_world, sent, make_sender, feeds):
+    world = make_world(stock={("north", "FEW"): 60})
+    line = Line(world.postgres, re.compile(rb"COMMIT(?!TED)"), every=3)
+    world.api()
+    worker = world.worker(line=line)
+    sender = make_sender(world)
+    for number in range(60):
+        sender.deliver(order(feeds[number % 2], f"N-{number}", sku="FEW", quantity=number % 3 + 1))
+    check(world, sent)
+    line.end()
+    assert line.cut >= 15
+    assert sum(b"no longer ours" in entry for entry in worker.log.read_bytes().splitlines()) == line.cut
+
+
+def test_stock_11_the_database_is_killed_in_the_rush(make_world, sent, make_sender, feeds):
+    world = make_world(stock={("north", "RUSH"): 500}, PLATFORM_LOOPS="8")
+    world.api()
+    world.worker("worker-a")
+    world.worker("worker-b")
+    sender = make_sender(world)
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        deliveries = [pool.submit(sender.deliver, order(feeds[number % 2], f"N-{number}", sku="RUSH", quantity=number % 3 + 1)) for number in range(400)]
+        for many in (80, 200):
+            wait_until("it is in the middle of it", lambda: sum(sent.taken.values()) > many)
+            world.postgres.kill()
+            world.postgres.start_again()
+        concurrent.futures.wait(deliveries)
+    check(world, sent)
+    assert verdicts(world, "RUSH").keys() >= {"accepted", "sold_out"}
+
+
+def test_stock_15_two_say_yes_to_the_same_pieces(make_world, sent, make_sender, feeds):
+    """And nobody is asked: an offer that nobody answers stays what it is."""
+    world = make_world(stock={("north", "FEW"): 2})
+    world.api()
+    world.worker()
+    sender = make_sender(world)
+    web, app = feeds[:2]
+    for feed in (web, app):
+        sender.deliver(order(feed, "N-1", id=f"evt_{feed.name}", sku="FEW", quantity=3))
+    world.settle()
+    assert world.ask("select verdict, offered from orders") == [("not_enough", 2)] * 2
+    for feed in (web, app):
+        sender.deliver(order(feed, "N-2", id=f"yes_{feed.name}", sku="FEW", quantity=2, instead_of="N-1"))
+    check(world, sent)
+    assert verdicts(world, "FEW") == {"not_enough": 2, "accepted": 1, "sold_out": 1}
+
+
+def test_stock_17_an_answer_that_names_no_offer(make_world, sent, make_sender, feeds):
+    world = make_world(stock={("north", "FEW"): 2, ("north", "NONE"): 0, ("south", "FEW"): 9})
+    world.api()
+    world.worker()
+    sender = make_sender(world)
+    web, app, south = feeds[:3]
+    # Refused with an offer, accepted, and sold out.
+    sender.deliver(order(web, "N-1", sku="FEW", quantity=3))
+    sender.deliver(order(web, "N-2", sku="BAG"))
+    sender.deliver(order(web, "N-3", sku="NONE"))
+    world.settle()
+    before = world.ask("select orders::text from orders order by number")
+    wrong = [(web, "N-9", "FEW"), (web, "N-2", "BAG"), (web, "N-3", "NONE"), (web, "N-1", "BAG"), (app, "N-1", "FEW"), (south, "N-1", "FEW")]
+    for number, (feed, instead_of, sku) in enumerate(wrong):
+        sender.deliver(order(feed, f"W-{number}", sku=sku, instead_of=instead_of, ends="aside"))
+    check(world, sent)
+    assert world.ask("select distinct attempts, reason from inbox where state = 'aside'") == [(1, "it answers an offer that was not made")]
+    assert world.ask("select orders::text from orders order by number") == before
+    # And this one is right.
+    sender.deliver(order(web, "N-4", sku="FEW", quantity=2, instead_of="N-1"))
+    check(world, sent)
+
+
+def test_stock_18_two_answers_to_one_offer(make_world, sent, make_sender, feeds):
+    world = make_world(stock={("north", "FEW"): 2})
+    world.api()
+    world.worker()
+    sender = make_sender(world)
+    for number, (quantity, instead_of) in enumerate([(3, None), (1, "N-0"), (2, "N-0"), (1, "N-2"), (1, "N-2")]):
+        sender.deliver(order(feeds[0], f"N-{number}", sku="FEW", quantity=quantity, instead_of=instead_of))
+        world.settle()
+    check(world, sent)
+    assert world.ask("select number, verdict, offered, instead_of from orders order by number") == [
+        ("N-0", "not_enough", 2, None), ("N-1", "accepted", None, "N-0"), ("N-2", "not_enough", 1, "N-0"), ("N-3", "accepted", None, "N-2"), ("N-4", "sold_out", None, "N-2"),
+    ]
+
+
 def test_a_worker_that_breaks_says_so(make_world, tmp_path, monkeypatch):
     """One of its loops meets what should never happen. The others must not go on as if all was well."""
     folder = tmp_path / "sql"
@@ -469,6 +673,8 @@ def test_the_safety_net_alone(make_world, sent, make_sender, feeds, tmp_path, mo
     caught = wait_until("the net had something to catch", lambda: sum(worker.log.read_bytes().count(b"the order is already there") for worker in workers) > 100)
     assert caught
     assert count.effects(world, sent) == []
+    # What it caught took no second piece either.
+    assert count.stock(world) == []
 
 
 def test_the_build_for_production_has_no_faults(make_world, sent, make_sender, feeds):
@@ -479,8 +685,8 @@ def test_the_build_for_production_has_no_faults(make_world, sent, make_sender, f
         assert point.encode("utf-16-le") not in (BUILD / "release" / dll).read_bytes()
     world = make_world("release")
     api = world.api("api", ["api.after_verify:kill:1", "api.after_store:kill:1"])
-    worker = world.worker("worker", [f"worker.after_{step}:kill:1" for step in ("claim", "mark", "effect", "commit")] + [POISON])
-    both = world.api("both", [f"worker.after_{step}:kill:1" for step in ("claim", "mark", "effect", "commit")] + [POISON, "api.after_store:kill:1"], inside=True)
+    worker = world.worker("worker", [f"worker.after_{step}:kill:1" for step in ("claim", "mark", "reserve", "effect", "commit")] + [POISON])
+    both = world.api("both", [f"worker.after_{step}:kill:1" for step in ("claim", "mark", "reserve", "effect", "commit")] + [POISON, "api.after_store:kill:1"], inside=True)
     sender = make_sender(world)
     for event in some(feeds, 5) + [order(feeds[0], "N-poison", sku="POISON")]:
         assert sender.deliver(event) == 202

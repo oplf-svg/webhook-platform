@@ -56,15 +56,18 @@ class Event:
     sku: str = "BOX-S"
     quantity: int = 1
     cents: int = 0
+    # The refused order that this one answers, if it answers one.
+    instead_of: str | None = None
 
     @property
     def key(self):
         return self.feed.name, self.id
 
 
-def order(feed, number, *, id=None, sku="BOX-S", quantity=1, cents=100, ends="done"):
-    body = json.dumps({"type": "order.placed", "order": number, "sku": sku, "quantity": quantity, "cents": cents, "placed_at": "2026-11-24T10:00:00Z"}).encode()
-    return Event(feed, id or f"evt_{number}", body, ends, number, sku, quantity, cents)
+def order(feed, number, *, id=None, sku="BOX-S", quantity=1, cents=100, ends="done", instead_of=None):
+    says = {"type": "order.placed", "order": number, "sku": sku, "quantity": quantity, "cents": cents, "placed_at": "2026-11-24T10:00:00Z"}
+    body = json.dumps(says | ({"instead_of": instead_of} if instead_of else {})).encode()
+    return Event(feed, id or f"evt_{number}", body, ends, number, sku, quantity, cents, instead_of)
 
 
 def signed(secret, id, body, at=None):
@@ -81,6 +84,8 @@ class Sent:
         self.events = {}
         self.tries = collections.Counter()
         self.taken = collections.Counter()
+        # When an event was sent for the first time, and when somebody said yes for the first time.
+        self.first_try, self.first_yes = {}, {}
         self.conflicts = {}
         self.forged = collections.Counter()
         self.answers = collections.Counter()
@@ -136,11 +141,13 @@ class Sender:
         while True:
             with self.sent.lock:
                 self.sent.tries[event.key] += 1
+                self.sent.first_try.setdefault(event.key, time.time())
             status, _ = self.courier.post(f"/hooks/{event.feed.name}", headers or signed(event.feed.secret, event.id, event.body), event.body)
             with self.sent.lock:
                 self.sent.answers[status] += 1
                 if status in (200, 202):
                     self.sent.taken[event.key] += 1
+                    self.sent.first_yes.setdefault(event.key, time.time())
             if status in (200, 202):
                 return status
             if status not in self.AGAIN:
