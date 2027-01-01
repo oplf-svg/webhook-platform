@@ -290,6 +290,14 @@ public sealed class RolesDatabaseTests : IAsyncLifetime
         await using var app = Database.OpenWithPassword(new NpgsqlConnectionStringBuilder(Server) { Database = _plan.Database, Username = _plan.App, Password = "for-this-test" }.ConnectionString, "test");
         await using (var take = app.CreateCommand("update stock set pieces = pieces - 1 where shop = 'north' and sku = 'BOX-S' returning old.pieces - new.pieces"))
             Assert.Equal(1, await take.ExecuteScalarAsync());
+        // And the statement that takes for an order needs no more than that.
+        await using (var connection = await app.OpenConnectionAsync())
+        await using (var transaction = await connection.BeginTransactionAsync())
+        {
+            var claim = new Claim("north-web", "e1", "north", [], 1, Guid.NewGuid());
+            var verdict = await new Ledger().ReserveAsync(claim, new Platform.Core.Order("N-1", "BOX-S", 1, 100, DateTimeOffset.UnixEpoch), connection, transaction);
+            Assert.Equal(Verdict.Accepted, verdict?.Says);
+        }
         foreach (var refused in new[] { "update stock set sku = 'BOX-M'", "update stock set shop = 'south'", "insert into stock values ('north', 'BAG', 1)", "delete from stock" })
         {
             await using var command = app.CreateCommand(refused);

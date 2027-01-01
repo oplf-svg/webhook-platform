@@ -46,7 +46,7 @@ item wait for each other, also when they are refused.
 | 6 | The same item in another shop | Its pieces stay as they are |
 | 7 | The worker is killed after the mark, the reservation, the order, or the commit | One verdict, and its pieces taken once or not at all |
 | 8 | A worker comes back after its claim has ended | It changes nothing: it learns that at the mark, before it takes a piece |
-| 9 | A stopped worker holds an item | The others wait, 2 seconds at a time, are not counted as failed, and then get their verdict. Orders for other items wait only while every loop waits at that row |
+| 9 | A stopped worker holds an item | The others wait, 2 seconds at a time, are not counted as failed, and then get their verdict. Orders for other items wait only while every loop waits at that row. If the worker had already written an accepted order (`effect.sql`), it holds the total of its shop too: then accepted orders of that shop for other items wait as well, and are not counted as failed. Other shops go on |
 | 10 | The connection breaks after the commit and before anybody heard of it | Not sold a second time |
 | 11 | The database is killed in the middle of the rush | The same sums afterwards |
 | 12 | Somebody wants 3, and 2 are there | Refused, and 2 are offered. The 2 stay there |
@@ -66,7 +66,11 @@ same. For each shop and item, the pieces at the start are the pieces of all acce
 
 - Who comes first. The first is who was worked on first, not who clicked first.
 - That nothing else waits for a held item. While every loop of the workers waits at its row, nothing else is worked on, 2
-  seconds at a time. So one item that very many want at the same moment holds up the others too.
+  seconds at a time. So one item that very many want at the same moment holds up the others too. And a worker that stops, or
+  vanishes without the database hearing of it, after `effect.sql` holds up every accepted order of that shop until the database
+  ends its transaction.
+- That an order that was set aside comes back by itself. Sending the same event again is only counted: it stays set aside,
+  also when its item is in the stock by then.
 - That an offer is still there when it is answered. Nothing is held for a buyer: otherwise anybody could block the stock by asking
   for too many. If that ever comes, it needs a time limit.
 - A cancelled order, or new stock. Nothing fills the stock yet.

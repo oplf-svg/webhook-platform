@@ -555,6 +555,28 @@ def test_stock_9_a_worker_stops_while_it_holds_an_item(make_world, sent, make_se
     assert world.one("select max(attempts) from inbox where event_id <> 'evt_N-first'") == 1
 
 
+def test_stock_9_after_the_order_is_written_the_total_is_held_too(make_world, sent, make_sender, feeds):
+    """Then the other items of the shop wait as well, if they are accepted. Another shop has a total of its own."""
+    world = make_world(PLATFORM_LEASE_MS="5000")
+    world.api()
+    slow = world.worker("slow", ["worker.after_effect:stop:1"])
+    sender = make_sender(world)
+    sender.deliver(order(feeds[0], "N-first"))
+    world.wait_for_stop("worker.after_effect")
+    world.worker("fast")
+    sender.deliver(order(feeds[0], "N-other", sku="BAG"))
+    sender.deliver(order(feeds[2], "N-elsewhere", sku="BAG"))
+    wait_until("the other shop's order is done", lambda: world.one("select state from inbox where event_id = 'evt_N-elsewhere'") == "done", 4)
+    # It gave up waiting at the total, which the stopped one holds until the database ends its transaction.
+    wait_until("the other item of the shop waits", lambda: "55P03" in (world.one("select reason from inbox where event_id = 'evt_N-other'") or ""), 4)
+    world.settle(25)
+    slow.go_on()
+    wait_until("the slow one notices that it was ended", lambda: b"attempt 1 failed" in slow.log.read_bytes())
+    check(world, sent)
+    # Waiting was not their fault.
+    assert world.one("select max(attempts) from inbox where event_id <> 'evt_N-first'") == 1
+
+
 def test_stock_10_the_answer_to_a_commit_is_lost(make_world, sent, make_sender, feeds):
     world = make_world(stock={("north", "FEW"): 60})
     line = Line(world.postgres, re.compile(rb"COMMIT(?!TED)"), every=3)

@@ -101,7 +101,8 @@ one address, and other programs may leave a cloud by the same one. One look asks
 database that has it: its orders count as accepted, and it takes no piece from any stock. An image from after it takes GitHub's
 events also on a database that does not have it yet, until the migration has been started. An order needs it: from then on an
 order for an item that is in no stock is set aside, and nothing in the image fills the stock. After the migration, `roles` gives
-the app its rights on the new table.
+the app its rights on the new table. Between the start of the new image and both of these, an order fails and is set aside after
+5 tries. Sending it again does not bring it back.
 
 ## Settings
 
