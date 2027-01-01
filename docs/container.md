@@ -95,6 +95,14 @@ ends with 2.
 It needs the way out to `api.github.com` and `raw.githubusercontent.com`. Without a token GitHub answers 60 questions an hour for
 one address, and other programs may leave a cloud by the same one. One look asks for each 100 runs of at most 95 days.
 
+## Two versions and one database
+
+`db/004_stock.sql` brings the stock: a table, and three columns of `orders`. It only adds. An image from before it runs on a
+database that has it: its orders count as accepted, and it takes no piece from any stock. An image from after it takes GitHub's
+events also on a database that does not have it yet, until the migration has been started. An order needs it: from then on an
+order for an item that is in no stock is set aside, and nothing in the image fills the stock. After the migration, `roles` gives
+the app its rights on the new table.
+
 ## Settings
 
 They come from the environment. (ASP.NET would also read an `appsettings.json` in `/app`. There is none, and nothing can be

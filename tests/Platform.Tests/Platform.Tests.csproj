@@ -14,5 +14,7 @@
     <ProjectReference Include="../../src/Platform.Google/Platform.Google.csproj" />
     <ProjectReference Include="../../src/Platform.Healer/Platform.Healer.csproj" />
     <ProjectReference Include="../../src/Platform.HealerAws/Platform.HealerAws.csproj" />
+    <!-- The examples of event-pipeline-lab, as they stand there. -->
+    <None Update="bodies.jsonl" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

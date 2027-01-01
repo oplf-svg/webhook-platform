@@ -21,7 +21,7 @@ public sealed record Claim(string Feed, string EventId, string Shop, byte[] Body
 /// <summary>An event that was set aside because its attempts are used up.</summary>
 public sealed record Aside(string Feed, string EventId, int Attempts, string Reason);
 
-/// <summary>The five statements of db/, each called in one place. What they have to hold stands in docs/contract.md.</summary>
+/// <summary>The five statements of the inbox in db/, each called in one place. What they have to hold stands in docs/contract.md.</summary>
 public sealed class Inbox(NpgsqlDataSource source)
 {
     readonly Lazy<string> _store = new(() => Sql.Read("store.sql"));

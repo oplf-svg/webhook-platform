@@ -83,12 +83,15 @@ public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Le
         Fault.At("worker.after_claim");
         try
         {
-            if (await HandleAsync(claim))
+            var (kept, verdict) = await HandleAsync(claim);
+            if (!kept)
+                Lost(log, claim.Feed, claim.EventId, claim.Attempt);
+            else if (verdict is null)
                 Done(log, claim.Feed, claim.EventId, claim.Attempt);
             else
-                Lost(log, claim.Feed, claim.EventId, claim.Attempt);
+                Decided(log, claim.Feed, claim.EventId, claim.Attempt, verdict.Says);
         }
-        catch (UnreadableException problem)
+        catch (Exception problem) when (problem is UnreadableException or UndecidableException)
         {
             await GiveBackAsync(claim, problem.Message, TimeSpan.Zero, forGood: true);
         }
@@ -110,8 +113,11 @@ public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Le
         return true;
     }
 
-    /// <summary>The mark and the effect, in one transaction. Returns false if the claim was lost, and then nothing happened.</summary>
-    async Task<bool> HandleAsync(Claim claim)
+    /// <summary>
+    /// The mark and the effect, in one transaction. Not kept means that the claim was lost, and then nothing happened. Only an
+    /// order has a verdict.
+    /// </summary>
+    async Task<(bool Kept, Verdict? Verdict)> HandleAsync(Claim claim)
     {
         var order = Read(claim);
         if (order is Order placed)
@@ -120,13 +126,13 @@ public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Le
         await using var transaction = await connection.BeginTransactionAsync();
         // The mark comes first. It fails for whoever lost the claim, and it keeps the row until the end of the transaction.
         if (!await inbox.FinishAsync(claim, connection, transaction))
-            return false;
+            return (false, null);
         Fault.At("worker.after_mark");
-        await ledger.ApplyAsync(claim, order, connection, transaction);
+        var verdict = await ledger.ApplyAsync(claim, order, connection, transaction);
         Fault.At("worker.after_effect");
         await transaction.CommitAsync();
         Fault.At("worker.after_commit");
-        return true;
+        return (true, verdict);
     }
 
     /// <summary>

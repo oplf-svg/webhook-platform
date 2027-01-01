@@ -276,9 +276,12 @@ class Container(unittest.TestCase):
         self.assertEqual(api.code(40), 0)
 
     def test_08_the_worker_makes_the_effect_and_stops_when_asked(self):
+        # Nothing fills the stock yet, and what is in no stock is set aside.
+        sql("insert into stock (shop, sku, pieces) values ('north', 'tea', 10)")
         worker = self.worker()
         wait_until("the event is done", lambda: sql("select state from inbox where event_id = 'one'") == "done")
         self.assertEqual(sql("select count(*) from orders"), "1")
+        self.assertEqual(sql("select pieces from stock where shop = 'north' and sku = 'tea'"), "9")
         began = time.monotonic()
         worker.signal("TERM")
         self.assertEqual(worker.code(20), 0, worker.said())

@@ -19,7 +19,9 @@ public sealed class WorkerTests(TestDatabase database) : IClassFixture<TestDatab
     {
         _inbox = new Inbox(_source);
         _worker = new EventWorker(_source, _inbox, new Ledger(), _settings, NullLogger<EventWorker>.Instance);
-        await database.RunAsync("truncate inbox, conflicts, orders, totals");
+        await database.RunAsync("truncate inbox, conflicts, orders, totals, stock");
+        // More than anybody wants. What happens when it runs out is in StockTests.
+        await database.RunAsync("insert into stock values ('north', 'BOX-S', 1000000), ('south', 'BOX-S', 1000000)");
     }
 
     public async ValueTask DisposeAsync()

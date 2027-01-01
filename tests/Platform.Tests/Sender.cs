@@ -16,6 +16,6 @@ static class Sender
         return "v1," + Convert.ToBase64String(HMACSHA256.HashData(secret, signed));
     }
 
-    public static byte[] Order(string number, string sku = "BOX-S", int quantity = 1, int cents = 1250) => Encoding.UTF8.GetBytes(
-        $$"""{"type":"order.placed","order":"{{number}}","sku":"{{sku}}","quantity":{{quantity}},"cents":{{cents}},"placed_at":"2026-11-24T10:00:00Z"}""");
+    public static byte[] Order(string number, string sku = "BOX-S", int quantity = 1, int cents = 1250, string? insteadOf = null) => Encoding.UTF8.GetBytes(
+        $$"""{"type":"order.placed","order":"{{number}}","sku":"{{sku}}","quantity":{{quantity}},"cents":{{cents}},"placed_at":"2026-11-24T10:00:00Z"{{(insteadOf is null ? "" : $",\"instead_of\":\"{insteadOf}\"")}}}""");
 }

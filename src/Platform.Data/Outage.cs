@@ -67,6 +67,9 @@ static partial class Log
     [LoggerMessage(LogLevel.Information, "{Feed} {Event}: done at attempt {Attempt}")]
     internal static partial void Done(ILogger log, string feed, string @event, int attempt);
 
+    [LoggerMessage(LogLevel.Information, "{Feed} {Event}: done at attempt {Attempt}, {Verdict}")]
+    internal static partial void Decided(ILogger log, string feed, string @event, int attempt, string verdict);
+
     [LoggerMessage(LogLevel.Warning, "{Feed} {Event}: attempt {Attempt} lost its claim and changed nothing")]
     internal static partial void Lost(ILogger log, string feed, string @event, int attempt);
 
