@@ -20,6 +20,29 @@ public class OrderTests
     public void A_field_that_is_not_known_is_passed_over() =>
         Assert.Equal("N-1", Order.Read(Encoding.UTF8.GetBytes(Good.Replace("{", """{"note":"x",""", StringComparison.Ordinal))).Number);
 
+    [Fact]
+    public void An_order_that_answers_no_offer_says_so() => Assert.Null(Order.Read(Encoding.UTF8.GetBytes(Good)).InsteadOf);
+
+    [Fact]
+    public void An_answer_names_the_order_that_was_refused() => Assert.Equal("N-0", Order.Read(Encoding.UTF8.GetBytes(Answer("\"N-0\""))).InsteadOf);
+
+    [Theory]
+    [InlineData("\"\"")]
+    [InlineData("\"N 0\"")]
+    [InlineData("\"N-0\\u0000\"")]
+    [InlineData("\"NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN\"")]
+    [InlineData("0")]
+    [InlineData("true")]
+    [InlineData("null")]
+    [InlineData("[\"N-0\"]")]
+    public void An_answer_that_names_no_order_is_unreadable(string value) => Assert.Equal("missing or wrong: instead_of", Reason(Answer(value)));
+
+    [Fact]
+    public void An_answer_that_names_two_orders_is_unreadable() =>
+        Assert.Equal("not JSON, or a name in it stands twice", Reason(Answer("\"N-0\",\"instead_of\":\"N-0\"")));
+
+    static string Answer(string value) => Good.Replace("}", $",\"instead_of\":{value}}}", StringComparison.Ordinal);
+
     [Theory]
     [InlineData("", "not JSON, or a name in it stands twice")]
     [InlineData("{", "not JSON, or a name in it stands twice")]

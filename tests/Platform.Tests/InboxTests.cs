@@ -83,6 +83,22 @@ public sealed class InboxTests(TestDatabase database) : IClassFixture<TestDataba
     }
 
     [Fact]
+    public async Task The_moment_of_the_first_delivery_stays()
+    {
+        var before = await database.AskAsync<DateTime>("select clock_timestamp()");
+        await Store();
+        var after = await database.AskAsync<DateTime>("select clock_timestamp()");
+        var moment = await database.AskAsync<DateTime>("select received_at from inbox");
+        Assert.InRange(moment, before, after);
+        await Task.Delay(5);
+        await Store();
+        await Store(body: Other);
+        Assert.True(await Finish((await Claim())!));
+        await Store();
+        Assert.Equal(moment, await database.AskAsync<DateTime>("select received_at from inbox"));
+    }
+
+    [Fact]
     public async Task An_event_that_is_done_stays_done_when_it_comes_again()
     {
         await Store();
@@ -234,7 +250,8 @@ public sealed class InboxTests(TestDatabase database) : IClassFixture<TestDataba
         await Store();
         var first = (await Claim(Short))!;
         await Task.Delay(Short * 2);
-        var second = (await Claim())!;
+        var second = await Claim();
+        Assert.NotNull(second);
         Assert.Equal(("e1", 2), (second.EventId, second.Attempt));
         Assert.NotEqual(first.Token, second.Token);
         Assert.Null(await Claim());
@@ -449,18 +466,20 @@ public sealed class InboxTests(TestDatabase database) : IClassFixture<TestDataba
     {
         await Store("held");
         await Store("worn-out");
-        await Store("free");
         Assert.Equal("held", (await Claim(Short))!.EventId);
         Assert.Equal("worn-out", (await Claim(Short, most: 1))!.EventId);
         await Task.Delay(Short * 2);
+        // Only now, so that the two others are due before it, and a claim that waited would meet them first.
+        await Store("free");
         await using var connection = await database.Outside.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
         await using (var hold = new NpgsqlCommand("select 1 from inbox where event_id <> 'free' for update", connection, transaction))
             await hold.ExecuteNonQueryAsync();
 
         Assert.Empty(await SetAside(most: 1).WaitAsync(TimeSpan.FromSeconds(1)));
-        var claim = await Claim(most: 1).WaitAsync(TimeSpan.FromSeconds(1));
-        Assert.Equal("free", claim!.EventId);
+        // The other two are due again as well, and earlier, and somebody holds them.
+        var claim = await Claim().WaitAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal("free", claim?.EventId);
         Assert.Equal(Stored.New, await Store("another").WaitAsync(TimeSpan.FromSeconds(1)));
     }
 

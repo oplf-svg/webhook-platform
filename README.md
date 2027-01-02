@@ -9,17 +9,18 @@ as they happen.
 
 ## The claim
 
-> No event is lost or handled twice, and forged ones are refused.
+> No event is lost or handled twice, and forged ones are refused. The last item sells exactly once, and who cannot have it is
+> offered what is there.
 
 Every pull request has to show it again:
 
 | | |
 |---|---|
-| [What it has to survive](docs/contract.md), and [GitHub's deliveries](docs/contract-github.md) | 18 and 11 things that can happen, and what must be true afterwards |
+| [What it has to survive](docs/contract.md), [GitHub's deliveries](docs/contract-github.md) and [the last item](docs/contract-stock.md) | 18, 11 and 19 things that can happen, and what must be true afterwards |
 | [One at a time](crash/test_steps.py) | Each of them alone, most of them at a place that is known. A process is killed right after it stored an event, or stops in the middle of its transaction and goes on much later |
-| [Everything at once](crash/test_storm.py) | Real processes are killed at every step and at any other moment, connections are cut and the database is killed, while events come twice, late, changed and forged. Every run is different |
-| [Counted from outside](crash/count.py) | A program in another language knows what it sent. It reads the tables itself and compares |
-| [Tests that can fail](crash/wrong.py) | More than 120 mistakes that are easy to make, one at a time. The tests have to notice each of them. Each run names the tests that failed, of those that it ran: not always all that would |
+| [Everything at once](crash/test_storm.py) | Real processes are killed at every step and at any other moment, connections are cut and the database is killed, while events come twice, late, changed and forged, and while many want the same few pieces. Every run is different |
+| [Counted from outside](crash/count.py) | A program in another language knows what it sent. It reads the tables itself, compares, and decides every order once more |
+| [Tests that can fail](crash/wrong.py) | More than 300 mistakes that are easy to make, one at a time. The tests have to notice each of them. Each run names the tests that failed, of those that it ran: not always all that would |
 | [A red that stays red](.github/scripts/test_red.py) | Every program that the scripts start is made to fail once, also with the other numbers that tests end with, and each time the whole has to be red. Only `sleep` and the last clean-up may fail. Nothing may give the tests a setting of its own |
 
 The numbers of each run are on its summary page under [Actions](../../actions/workflows/ci.yml).
@@ -31,8 +32,8 @@ flowchart LR
   feed[Feed] -- signed event --> api[API: check, store, then say yes]
   api --> inbox[(Inbox)]
   inbox -- claim --> worker[Worker]
-  worker -- one transaction --> effect[(Mark and effect)]
-  worker -. cannot be understood, or failed five times .-> person[Set aside, for a person]
+  worker -- one transaction --> effect[(Mark, pieces, the order with its verdict, and the total of what was accepted)]
+  worker -. cannot be understood or decided, or failed five times .-> person[Set aside, for a person]
 ```
 
 - **Nothing is read before the signature is right.** The answer is the same for a wrong signature, a wrong time and a feed
@@ -40,6 +41,8 @@ flowchart LR
 - **Yes means stored.** The API answers only after the database has the event. If anything goes wrong in between, the feed
   sends it again, and the inbox knows it.
 - **The mark and the effect are one transaction.** A crash repeats the work but never the effect.
+- **One statement decides and takes.** Two who want the last piece meet at its row. The second waits, and then sees what is left. A
+  yes to that is a new order, and nothing is held for it. Why it is built so stands in a [note](docs/decisions/0002-stock.md).
 - **A claim ends by itself.** A worker that comes back too late finds that its claim is gone, and changes nothing.
 - **What fails does not block and does not disappear.** It is tried again, each time later, and is then set aside with its
   reason. Trouble with the database does not count against an event: it waits longer each time, for as long as it takes.
@@ -78,6 +81,7 @@ turns red when this .NET is more than 14 days behind a security release.
 ## What it does not do yet
 
 - Exactly once holds for what is in this database. Calls to others need an id of their own, and come later.
+- Nobody is told yet what was decided. That comes next. Nothing fills the stock yet either: the tests put it there.
 - Events are kept for ever, and a person has no tool yet to look at what was set aside.
 - The shops' orders run nowhere but in tests. What runs is the receiver of GitHub's news, on AWS, Azure and Google Cloud, each
   with a store of its own. [cloud-labs](https://github.com/oplf-svg/cloud-labs) deploys it and says what it does there.

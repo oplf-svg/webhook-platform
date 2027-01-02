@@ -10,8 +10,9 @@ against the same list.
 - An **event** is one message of a feed. Its feed and its id together name it.
 - An **order** is named by its shop, its feed and its number. Each channel of a shop counts its own orders, so the same
   number from another channel is another order. Its `cents` are the price of the whole order, not of one piece.
-- The **effect** of an event is what it changes in the business: here an order and a running total of its shop. Adding to
-  a total is not safe to repeat, and that is on purpose.
+- The **effect** of an event is what it changes in the business: here the pieces that are left, an order, and a running total of
+  its shop. Adding to a total is not safe to repeat, and that is on purpose. Who gets how many pieces stands on
+  [a page of its own](contract-stock.md).
 
 ## Receiving: `POST /hooks/{feed}`
 
@@ -50,6 +51,7 @@ versions in `crash/wrong` use them. Keys, checks and indexes are free, and so is
 | `feed`, `event_id` | Which event it is |
 | `shop` | Whose it is |
 | `body` | The bytes as they came |
+| `received_at` | The moment of the first delivery, by the clock of the database. It stays, however often the event comes again |
 | `state` | `waiting`, `working`, `done`, or `aside` for a person to look at |
 | `token` | Which claim holds it. Empty unless it is `working` |
 | `due_at` | While it waits: not before this moment. While it is worked on: when the claim ends |
@@ -59,7 +61,8 @@ versions in `crash/wrong` use them. Keys, checks and indexes are free, and so is
 
 The table `conflicts` has the `feed`, `event_id` and `body` of what came with a used id.
 
-Five statements do all the work. They stand in `db/`, each in its own file.
+Five statements do all the work of the inbox. They stand in `db/`, each in its own file, beside those of the
+[orders and the stock](contract-stock.md).
 
 | File | Gets | Returns | Must hold, whoever else runs at the same moment |
 |---|---|---|---|
@@ -69,15 +72,16 @@ Five statements do all the work. They stand in `db/`, each in its own file.
 | `finish.sql` | `@feed` `@event_id` `@token` | How many rows it changed: 1 or 0 | It changes the row only for the token that holds it. Whoever lost the claim gets 0 |
 | `give_back.sql` | `@feed` `@event_id` `@token` `@reason` `@delay` `@for_good` `@counts` `@max_attempts` | No row, or the new `state` | Only for the token that holds it. It waits for `@delay`, or goes `aside` if it is `@for_good` or the attempts are used up. An attempt that does not count (`@counts` is false) is taken off again, and the event waits |
 
-Nobody waits for a row that somebody else holds, except `store.sql` for the same event. Time in all five is the clock of the
-database. The workers' clocks do not matter.
+Nobody waits for a row that somebody else holds, except `store.sql`, `finish.sql` and `give_back.sql` for their own event. Time
+in all five is the clock of the database. The workers' clocks do not matter. Of the statements of the orders, `reserve.sql` waits
+for the row of its item and `effect.sql` for the total of its shop, on purpose: that is how two of them never take the same.
 
 ## Working
 
 A worker claims an event. Then, in one transaction, it marks the event as done and makes the effect. The mark comes first
 and has to change exactly one row. If it does not, the worker has lost the claim and the whole transaction is taken back.
 
-- An event that cannot be understood goes `aside` at once.
+- An event that cannot be understood goes `aside` at once. So does an order that nobody can decide.
 - A step that fails is tried again, each time later, and the event goes `aside` after five times.
 - Trouble with the database is not the fault of the event. It is tried again for as long as it takes, and does not count.
 - An event whose last claim ended without a word may be what killed its worker. One loop of each worker takes those, one at

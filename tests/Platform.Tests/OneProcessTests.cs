@@ -104,7 +104,8 @@ public sealed class OneProcessDatabaseTests(TestDatabase database) : IClassFixtu
 
     public async ValueTask InitializeAsync()
     {
-        await database.RunAsync("truncate inbox, conflicts, orders, totals");
+        await database.RunAsync("truncate inbox, conflicts, orders, totals, stock");
+        await database.RunAsync("insert into stock values ('north', 'BOX-S', 1000000)");
         await File.WriteAllTextAsync(_feeds, $$"""{"feeds":[{"name":"north-web","shop":"north","secrets":["{{Sender.Written(North)}}"]}]}""");
     }
 

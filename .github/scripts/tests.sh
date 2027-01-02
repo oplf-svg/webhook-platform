@@ -9,6 +9,11 @@ python3 .github/scripts/test_wrong.py
 python3 .github/scripts/test_red.py
 bash .github/scripts/prepare.sh
 
+echo "What counts the storm, and what records it. It needs no database."
+cd crash
+../build/venv/bin/python -m pytest -p no:cacheprovider -q test_count.py test_recorder.py
+cd ..
+
 echo "Two builds: one that is meant to be used, and one that can be told to die."
 for part in api worker lambda google healer; do
   case "$part" in api) name=Platform.Api ;; worker) name=Platform.Worker ;; lambda) name=Platform.Lambda ;; google) name=Platform.Google ;; *) name=Platform.HealerAws ;; esac

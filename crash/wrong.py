@@ -77,7 +77,7 @@ def wrong_code():
     settings, database, ledger = "src/Platform.Data/WorkerSettings.cs", "src/Platform.Data/Database.cs", "src/Platform.Data/Ledger.cs"
     tokens, roles = "src/Platform.Data/EntraTokens.cs", "src/Platform.Data/Roles.cs"
     outage = "src/Platform.Data/Outage.cs"
-    stock = "db/004_stock.sql"
+    order, stock = "src/Platform.Core/Order.cs", "db/004_stock.sql"
     lost = "src/Platform.Data/Lost.cs"
     aws, dynamo, aws_settings, store = "src/Platform.Receiving/Receiver.cs", "src/Platform.Lambda/Dynamo.cs", "src/Platform.Lambda/Settings.cs", "src/Platform.Receiving/Store.cs"
     healer = "src/Platform.Healer/Healer.cs"
@@ -87,8 +87,10 @@ def wrong_code():
     def change(name, what, noticed_by, file, *changes, steps=""):
         return Wrong(name, what, noticed_by, file, changes, steps=steps)
 
-    mark = "        if (!await inbox.FinishAsync(claim, connection, transaction))\n            return false;\n"
-    after_mark, effect = '        Fault.At("worker.after_mark");\n', "        await ledger.ApplyAsync(claim, order, connection, transaction);\n"
+    mark = "        if (!await inbox.FinishAsync(claim, connection, transaction))\n            return (false, null);\n"
+    after_mark, effect = '        Fault.At("worker.after_mark");\n', "        var verdict = await ledger.ApplyAsync(claim, order, connection, transaction);\n"
+    # In Ledger, between taking the pieces and writing the order down.
+    after_reserve = '        Fault.At("worker.after_reserve");\n'
     after_effect, commit = '        Fault.At("worker.after_effect");\n', "        await transaction.CommitAsync();\n"
     transaction = mark + after_mark + effect + after_effect + commit
     again = "        await using var second = await connection.BeginTransactionAsync();\n"
@@ -248,6 +250,29 @@ def wrong_code():
         change("work.remembers_without_end", "What is left over piles up for ever", (quick,), "src/Platform.Data/Stuck.cs", ("_tries.Count >= Most", "_tries.Count < 0")),
         change("work.same_moment", "Events that met trouble come back together", (quick,), settings, ("TroubleDelay * (1 + Chance())", "TroubleDelay * (2 - Random.Shared.Next(1))")),
         change("work.same_wait", "Each wait is as short as the first", (quick,), settings, ("Math.Pow(2, Math.Clamp(attempt, 1, 12) - 1)", "Math.Pow(1, Math.Clamp(attempt, 1, 12) - 1)")),
+        # Who gets the last piece, and who is offered what is left.
+        change("stock.taken_apart", "The pieces are taken for good before the order is written", (quick,), ledger,
+               (after_reserve, '        await using (var apart = new NpgsqlCommand("commit; begin", connection, transaction))\n            await apart.ExecuteNonQueryAsync();\n' + after_reserve)),
+        change("stock.given_back_twice", "What was taken back with the transaction is given back once more", (quick,), worker,
+               ('            await GiveBackAsync(claim, $"a step failed', '            await using var back = source.CreateCommand($"update stock set pieces = pieces + {Order.Read(claim.Body).Quantity}");\n            await back.ExecuteNonQueryAsync();\n'
+                '            await GiveBackAsync(claim, $"a step failed')),
+        change("stock.unknown_is_sold_out", "An item that nobody knows is sold out", (quick, steps, storm), ledger,
+               ('throw new UndecidableException("nobody knows the item")', "new Verdict(Verdict.SoldOut, null)"), steps="test_stock_5_an_item"),
+        change("stock.unknown_is_tried_again", "An order that nobody can decide is tried again and again", (quick, steps), worker,
+               ("problem is UnreadableException or UndecidableException", "problem is UnreadableException"), steps="test_stock_5_an_item"),
+        change("stock.refused_is_tried_again", "A refusal is taken for a failure and tried again", (quick, steps, storm), ledger,
+               (after_reserve, after_reserve + '        if (verdict.Says != Verdict.Accepted)\n            throw new InvalidOperationException("refused");\n'), steps="test_stock_1_many"),
+        change("stock.refused_is_set_aside", "A refused order is set aside for a person", (quick, steps, storm), ledger,
+               (after_reserve, after_reserve + '        if (verdict.Says != Verdict.Accepted)\n            throw new UndecidableException("refused");\n'), steps="test_stock_1_many"),
+        change("stock.holding_is_a_mistake", "Waiting for an item that somebody holds counts against the event", (quick, steps), "src/Platform.Data/Trouble.cs",
+               (' or "55P03" or "55006"', ' or "55006"'), steps="test_stock_9_a_worker"),
+        change("answer.not_looked_up", "An answer may name any order", (quick, steps, storm), ledger,
+               ("order.InsteadOf is not null && !await", "order.InsteadOf is null && order.Quantity == 0 && !await"), steps="test_stock_17_an_answer"),
+        change("answer.not_read", "What an order answers is not read", (quick, steps, storm), order,
+               ('root.TryGetProperty("instead_of", out _) ? Code(root, "instead_of") : null', 'root.TryGetProperty("instead_of", out _) ? null : (string?)null'), steps="test_stock_17_an_answer"),
+        change("answer.any_text", "An answer may name anything", (quick,), order, ('? Code(root, "instead_of") : null', '? Text(root, "instead_of") : null')),
+        change("answer.wrong_is_none", "An answer that names no order counts as none", (quick,), order,
+               ('root.TryGetProperty("instead_of", out _) ?', 'root.TryGetProperty("instead_of", out var answered) && answered.ValueKind == JsonValueKind.String ?')),
         # One process for both (PLATFORM_WORKER=inside).
         change("one.no_worker", "With PLATFORM_WORKER=inside the API takes events, and nothing makes their effect", (quick, steps), api,
                ("builder.Services.AddHostedService(services => new EventWorker(pool, work, new Ledger(), settings, services.GetRequiredService<ILogger<EventWorker>>()));", "_ = (pool, settings);"),
@@ -268,7 +293,8 @@ def wrong_code():
         change("effect.one_net_for_all_channels", "Two channels of a shop cannot use the same number", (quick, steps), "db/002_orders.sql", ("unique (shop, feed, number)", "unique (shop, number)"), steps="test_18"),
         change("effect.a_net_for_each_event", "An order counts again when it comes with another id", (quick, steps), "db/002_orders.sql", ("unique (shop, feed, number)", "unique (shop, feed, number, event_id)"), steps="test_18"),
         change("effect.shop_from_the_text", "The event says whose it is", (quick,), ledger,
-               ('Add("shop", NpgsqlDbType.Text, claim.Shop);', 'Add("shop", NpgsqlDbType.Text, System.Text.Json.JsonDocument.Parse(claim.Body).RootElement.TryGetProperty("shop", out var shop) ? shop.GetString()! : claim.Shop);')),
+               ('Text(command, "shop", claim.Shop);\n        Text(command, "feed", claim.Feed);\n        Text(command, "event_id"',
+                 'Text(command, "shop", System.Text.Json.JsonDocument.Parse(claim.Body).RootElement.TryGetProperty("shop", out var shop) ? shop.GetString()! : claim.Shop);\n        Text(command, "feed", claim.Feed);\n        Text(command, "event_id"')),
         change("order.twice_the_same_name", "Of a name that stands twice, the last one counts", (quick,), "src/Platform.Core/Order.cs", ("AllowDuplicateProperties = false", "AllowDuplicateProperties = true")),
         change("order.another_end", "Something comes out of reading that is neither an order nor unreadable", (quick,), "src/Platform.Core/Order.cs", ("problem is JsonException or InvalidOperationException", "problem is JsonException")),
         change("order.repeats_what_it_got", "A reason repeats what stood in the event", (quick,), "src/Platform.Core/Order.cs", ('throw new UnreadableException("not a type that is known")', 'throw new UnreadableException("not a type that is known: " + Text(root, "type"))')),

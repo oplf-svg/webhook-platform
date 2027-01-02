@@ -6,8 +6,14 @@ namespace Platform.Core;
 /// <summary>An event that nobody will ever understand, so there is no point in trying it again.</summary>
 public sealed class UnreadableException(string reason) : Exception(reason);
 
-/// <summary>What an event says. The shop is not in it: that comes from the feed.</summary>
-public sealed record Order(string Number, string Sku, int Quantity, long Cents, DateTimeOffset PlacedAt) : IEvent
+/// <summary>An order that can be read and that nobody can decide. Trying it again changes nothing, so it is for a person.</summary>
+public sealed class UndecidableException(string reason) : Exception(reason);
+
+/// <summary>
+/// What an event says. The shop is not in it: that comes from the feed. An order can answer an offer. Then it names the order
+/// of the same channel that was refused.
+/// </summary>
+public sealed record Order(string Number, string Sku, int Quantity, long Cents, DateTimeOffset PlacedAt, string? InsteadOf = null) : IEvent
 {
     /// <summary>Reads the body. The reasons never repeat anything that stood in it.</summary>
     public static Order Read(ReadOnlyMemory<byte> body)
@@ -32,7 +38,8 @@ public sealed record Order(string Number, string Sku, int Quantity, long Cents, 
                     throw new UnreadableException("not an object");
                 if (Text(root, "type") != "order.placed")
                     throw new UnreadableException("not a type that is known");
-                return new Order(Code(root, "order"), Code(root, "sku"), Whole(root, "quantity", 1, 999), Whole(root, "cents", 0, 100_000_000), Moment(root, "placed_at"));
+                var insteadOf = root.TryGetProperty("instead_of", out _) ? Code(root, "instead_of") : null;
+                return new Order(Code(root, "order"), Code(root, "sku"), Whole(root, "quantity", 1, 999), Whole(root, "cents", 0, 100_000_000), Moment(root, "placed_at"), insteadOf);
             }
             catch (InvalidOperationException)
             {
