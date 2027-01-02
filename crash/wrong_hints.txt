@@ -166,6 +166,13 @@ one.stop_together OneProcessTests
 order.another_end OrderTests
 order.repeats_what_it_got OrderTests
 order.twice_the_same_name OrderTests
+outbox.any_length OutboxTableTests
+outbox.any_state OutboxTableTests
+outbox.aside_in_silence OutboxTableTests
+outbox.aside_without_a_moment OutboxTableTests
+outbox.fewer_than_no_try OutboxTableTests
+outbox.held_when_done OutboxTableTests
+outbox.told_without_a_moment OutboxTableTests
 ready.every_time ReadinessTests
 ready.no_as_long ReadinessTests
 ready.not_shared ReadinessTests
@@ -211,7 +218,9 @@ roles.forgets_a_table RolesTests
 roles.grants_as_the_administrator RolesTests
 roles.identities_swapped RolesDatabaseTests
 roles.keeps_what_was_there RolesDatabaseTests
+roles.may_add_a_told_telling RolesTests
 roles.may_delete RolesTests
+roles.may_rewrite_a_telling RolesTests
 roles.one_token_for_both RolesTests
 roles.renames_the_stock RolesDatabaseTests RolesTests
 roles.tables_not_the_migration_s RolesDatabaseTests

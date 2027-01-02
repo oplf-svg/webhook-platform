@@ -32,6 +32,8 @@ public static partial class Roles
         ("orders", "select, insert"),
         // Which items there are is not for the app to say, only how many are left.
         ("stock", "select, update (pieces)"),
+        // What is to be told, and to whom, is written once, and always as waiting. Only how far the sending is may change.
+        ("outbox", "select, insert (feed, shop, event_id, number, body), update (state, attempts, due_at, token, reason, told_at, aside_at)"),
     ];
 
     /// <summary>

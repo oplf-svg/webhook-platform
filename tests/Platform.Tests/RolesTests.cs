@@ -177,6 +177,12 @@ public sealed partial class RolesTests : IDisposable
         Assert.Equal("select, update (pieces)", Roles.OfTheApp.Single(right => right.Table == "stock").Rights);
     }
 
+    [Fact]
+    public void Of_a_telling_the_app_changes_how_far_it_is_and_nothing_else()
+    {
+        Assert.Equal("select, insert (feed, shop, event_id, number, body), update (state, attempts, due_at, token, reason, told_at, aside_at)", Roles.OfTheApp.Single(right => right.Table == "outbox").Rights);
+    }
+
     [GeneratedRegex(@"^\d{3}_\w+\.sql\z")]
     private static partial Regex FileOfTheMigration();
 
@@ -299,6 +305,21 @@ public sealed class RolesDatabaseTests : IAsyncLifetime
             Assert.Equal(Verdict.Accepted, verdict?.Says);
         }
         foreach (var refused in new[] { "update stock set sku = 'BOX-M'", "update stock set shop = 'south'", "insert into stock values ('north', 'BAG', 1)", "delete from stock" })
+        {
+            await using var command = app.CreateCommand(refused);
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync())).SqlState);
+        }
+
+        // Of a telling, the app may change how far it is, and never what is told or to whom.
+        await using (var tell = app.CreateCommand("insert into outbox (feed, shop, event_id, number, body) values ('north-web', 'north', 'e1', 'N-1', '\\x7b7d')"))
+            Assert.Equal(1, await tell.ExecuteNonQueryAsync());
+        await using (var far = app.CreateCommand("update outbox set state = 'told', told_at = now(), attempts = 1, due_at = now(), token = null, reason = null"))
+            Assert.Equal(1, await far.ExecuteNonQueryAsync());
+        foreach (var refused in new[] { "update outbox set body = '\\x00'", "update outbox set feed = 'south-web'", "update outbox set shop = 'south'", "update outbox set id = gen_random_uuid()", "update outbox set event_id = 'e2'", "update outbox set number = 'N-2'", "delete from outbox",
+            // A telling is only ever added as waiting: never as told or set aside already.
+            "insert into outbox (feed, shop, event_id, number, body, state, told_at) values ('north-web', 'north', 'e9', 'N-9', '\\x7b7d', 'told', now())",
+            "insert into outbox (feed, shop, event_id, number, body, state, reason, aside_at) values ('north-web', 'north', 'e9', 'N-9', '\\x7b7d', 'aside', 'x', now())",
+            "insert into outbox (feed, shop, event_id, number, body, attempts) values ('north-web', 'north', 'e9', 'N-9', '\\x7b7d', 8)" })
         {
             await using var command = app.CreateCommand(refused);
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync())).SqlState);

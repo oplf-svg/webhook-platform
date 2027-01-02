@@ -61,4 +61,31 @@ public sealed class OtherVersionTests(TestDatabase database) : IClassFixture<Tes
             await older.DisposeAsync();
         }
     }
+
+    [Fact]
+    public async Task An_order_is_decided_in_a_database_with_and_without_the_outbox()
+    {
+        // A database of its own, as it was before db/005_outbox.sql, and then as it is after it.
+        var other = new TestDatabase();
+        await other.InitializeAsync();
+        try
+        {
+            await other.RunAsync("insert into stock values ('north', 'BOX-S', 10)");
+            await using var source = Database.OpenWithPassword(other.Connection, "test");
+            var inbox = new Inbox(source);
+            using var worker = new EventWorker(source, inbox, new Ledger(), new WorkerSettings(), NullLogger<EventWorker>.Instance);
+            await inbox.StoreAsync("north-web", "e1", "north", Sender.Order("N-1"));
+            Assert.True(await worker.WorkOnceAsync(careful: true));
+            // A program that knows nothing of tellings writes none.
+            Assert.Equal(0, await other.AskAsync<long>("select count(*) from outbox"));
+            await other.RunAsync("drop table outbox");
+            await inbox.StoreAsync("north-web", "e2", "north", Sender.Order("N-2"));
+            Assert.True(await worker.WorkOnceAsync(careful: true));
+            Assert.Equal(["done", "done"], await other.ListAsync<string>("select state from inbox"));
+        }
+        finally
+        {
+            await other.DisposeAsync();
+        }
+    }
 }
