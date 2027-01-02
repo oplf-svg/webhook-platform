@@ -78,6 +78,7 @@ def wrong_code():
     tokens, roles = "src/Platform.Data/EntraTokens.cs", "src/Platform.Data/Roles.cs"
     outage = "src/Platform.Data/Outage.cs"
     order, stock = "src/Platform.Core/Order.cs", "db/004_stock.sql"
+    outbox = "db/005_outbox.sql"
     lost = "src/Platform.Data/Lost.cs"
     aws, dynamo, aws_settings, store = "src/Platform.Receiving/Receiver.cs", "src/Platform.Lambda/Dynamo.cs", "src/Platform.Lambda/Settings.cs", "src/Platform.Receiving/Store.cs"
     healer = "src/Platform.Healer/Healer.cs"
@@ -331,9 +332,19 @@ def wrong_code():
         change("stock.any_offer", "The table takes an offer of nothing, and of what was wanted", (quick,), stock, ("offered between 1 and quantity - 1", "offered between 0 and quantity")),
         change("stock.offer_for_anybody", "The table takes an offer in any order, and a refusal without one", (quick,), stock, ("(verdict = 'not_enough') = (offered is not null) and ", "")),
         change("stock.any_verdict", "The table takes any verdict", (quick,), stock, (" constraint a_known_verdict check (verdict in ('accepted', 'not_enough', 'sold_out'))", "")),
+        # The table of the tellings.
+        change("outbox.any_state", "The table takes any state of a telling", (quick,), outbox, (" constraint a_known_state_of_a_telling check (state in ('waiting', 'told', 'aside'))", "")),
+        change("outbox.any_length", "The table takes a telling of any length, also an empty one", (quick,), outbox, (" constraint a_short_telling check (octet_length(body) between 1 and 2048)", "")),
+        change("outbox.fewer_than_no_try", "The table takes a count of tries below nothing", (quick,), outbox, (" constraint never_less_than_no_try check (attempts >= 0)", "")),
+        change("outbox.held_when_done", "The table lets a sender hold what is told or set aside", (quick,), outbox, ("  constraint a_token_only_while_it_waits check (token is null or state = 'waiting'),\n", "")),
+        change("outbox.aside_in_silence", "The table takes a telling set aside without a reason", (quick,), outbox, ("  constraint a_telling_set_aside_has_a_reason check (state <> 'aside' or reason is not null),\n", "")),
+        change("outbox.told_without_a_moment", "The table takes a telling that is told and does not say when", (quick,), outbox, ("  constraint told_has_its_moment check ((state = 'told') = (told_at is not null)),\n", "")),
+        change("outbox.aside_without_a_moment", "The table takes a telling set aside that does not say when", (quick,), outbox, (",\n  constraint set_aside_has_its_moment check ((state = 'aside') = (aside_at is not null))", "")),
         # The program "roles".
         change("roles.renames_the_stock", "The app may change which items there are, and whose", (quick,), roles, ('("stock", "select, update (pieces)")', '("stock", "select, update")')),
         change("roles.adds_to_the_stock", "The app may put new items into the stock", (quick,), roles, ('("stock", "select, update (pieces)")', '("stock", "select, insert, update (pieces)")')),
+        change("roles.may_rewrite_a_telling", "The app may change what is told, and to whom", (quick,), roles, ('("outbox", "select, insert (feed, shop, event_id, number, body), update (state, attempts, due_at, token, reason, told_at, aside_at)")', '("outbox", "select, insert (feed, shop, event_id, number, body), update")')),
+        change("roles.may_add_a_told_telling", "The app may add a telling that counts as told already", (quick,), roles, ('"select, insert (feed, shop, event_id, number, body), update (state,', '"select, insert, update (state,')),
         change("roles.may_delete", "The app may delete what has arrived", (quick,), roles, ('("inbox", "select, insert, update")', '("inbox", "select, insert, update, delete")')),
         change("roles.keeps_what_was_there", "A right that the app had before stays", (quick,), roles, ('        await Run($"revoke all on all tables in schema public from {app}");\n', "")),
         change("roles.the_migration_s_own_table", "The app may read the migration's own table", (quick,), roles, ('        ("orders", "select, insert"),\n', '        ("orders", "select, insert"),\n        ("schema_files", "select"),\n')),

@@ -104,6 +104,10 @@ order for an item that is in no stock is set aside, and nothing in the image fil
 the app its rights on the new table. Between the start of the new image and both of these, an order fails and is set aside after
 5 tries. Sending it again does not bring it back.
 
+`db/005_outbox.sql` brings a table for what is to be told about a verdict. It only adds, and no program writes into it yet. An
+image from before it runs on a database that has it. Start the migration and then `roles`, so that the app has its rights on
+it when a later image uses it.
+
 ## Settings
 
 They come from the environment. (ASP.NET would also read an `appsettings.json` in `/app`. There is none, and nothing can be
