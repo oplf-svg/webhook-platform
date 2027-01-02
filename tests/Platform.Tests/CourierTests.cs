@@ -10,6 +10,9 @@ namespace Platform.Tests;
 /// <summary>One try to tell one receiver, against a receiver inside the test. Rows 3, 4, 8 and 9 of docs/contract-telling.md.</summary>
 public sealed class CourierTests : IAsyncLifetime
 {
+    /// <summary>A send that has lost its own time limit has to fail its test, not stand still.</summary>
+    static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
+
     readonly StandIn _there = new();
     readonly Guid _id = Guid.NewGuid();
     readonly byte[] _body = """{"type":"order.decided"}"""u8.ToArray();
@@ -33,7 +36,7 @@ public sealed class CourierTests : IAsyncLifetime
     public async Task What_is_told_arrives_signed_with_the_receivers_secret_and_the_time_of_the_try()
     {
         var (receiver, secret) = To(_there.Url);
-        Assert.Null(await _courier.SendAsync(receiver, _id, _body));
+        Assert.Null(await _courier.SendAsync(receiver, _id, _body).WaitAsync(Patience));
         var heard = Assert.Single(_there.Heard);
         Assert.Equal("/told", heard.Path);
         Assert.Equal(_id.ToString("D"), heard.Headers["webhook-id"]);
@@ -50,8 +53,8 @@ public sealed class CourierTests : IAsyncLifetime
         var clock = new SteppingClock();
         using var courier = new Courier(TimeSpan.FromSeconds(2), thisMachine: true, clock: clock);
         var (receiver, secret) = To(_there.Url);
-        Assert.Null(await courier.SendAsync(receiver, _id, _body));
-        Assert.Null(await courier.SendAsync(receiver, _id, _body));
+        Assert.Null(await courier.SendAsync(receiver, _id, _body).WaitAsync(Patience));
+        Assert.Null(await courier.SendAsync(receiver, _id, _body).WaitAsync(Patience));
         var heard = _there.Heard.ToArray();
         Assert.Equal(heard[0].Headers["webhook-id"], heard[1].Headers["webhook-id"]);
         Assert.Equal(heard[0].Body, heard[1].Body);
@@ -73,7 +76,7 @@ public sealed class CourierTests : IAsyncLifetime
     public async Task A_status_of_success_is_a_yes(int status)
     {
         _there.Answer = StandIn.Says(status);
-        Assert.Null(await _courier.SendAsync(To(_there.Url).Receiver, _id, _body));
+        Assert.Null(await _courier.SendAsync(To(_there.Url).Receiver, _id, _body).WaitAsync(Patience));
     }
 
     [Theory]
@@ -89,7 +92,7 @@ public sealed class CourierTests : IAsyncLifetime
     {
         await using var elsewhere = new StandIn();
         _there.Answer = StandIn.Says(status, $"Location: {elsewhere.Url}\r\n");
-        Assert.Equal($"answered {status}", await _courier.SendAsync(To(_there.Url).Receiver, _id, _body));
+        Assert.Equal($"answered {status}", await _courier.SendAsync(To(_there.Url).Receiver, _id, _body).WaitAsync(Patience));
         Assert.Empty(elsewhere.Heard);
     }
 
@@ -98,7 +101,7 @@ public sealed class CourierTests : IAsyncLifetime
     {
         _there.Answer = null;
         var clock = Stopwatch.StartNew();
-        Assert.Equal("no answer in time", await _courier.SendAsync(To(_there.Url).Receiver, _id, _body));
+        Assert.Equal("no answer in time", await _courier.SendAsync(To(_there.Url).Receiver, _id, _body).WaitAsync(Patience));
         Assert.InRange(clock.Elapsed.TotalSeconds, 1.5, 6);
     }
 
@@ -107,7 +110,7 @@ public sealed class CourierTests : IAsyncLifetime
     {
         _there.Endless = true;
         var clock = Stopwatch.StartNew();
-        Assert.Null(await _courier.SendAsync(To(_there.Url).Receiver, _id, _body));
+        Assert.Null(await _courier.SendAsync(To(_there.Url).Receiver, _id, _body).WaitAsync(Patience));
         Assert.True(clock.Elapsed.TotalSeconds < 1.5);
         // What was taken is what stood in the buffers on the way, and then the line was dropped.
         await Task.Delay(500);
@@ -121,7 +124,7 @@ public sealed class CourierTests : IAsyncLifetime
     public async Task Headers_without_end_are_not_taken()
     {
         _there.Answer = "HTTP/1.1 200 OK\r\n" + string.Concat(Enumerable.Repeat($"More: {new string('x', 1000)}\r\n", 20)) + "Content-Length: 0\r\n\r\n";
-        Assert.StartsWith("no answer:", await _courier.SendAsync(To(_there.Url).Receiver, _id, _body), StringComparison.Ordinal);
+        Assert.StartsWith("no answer:", await _courier.SendAsync(To(_there.Url).Receiver, _id, _body).WaitAsync(Patience), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -129,7 +132,7 @@ public sealed class CourierTests : IAsyncLifetime
     {
         var url = _there.Url;
         await _there.DisposeAsync();
-        Assert.StartsWith("no ", await _courier.SendAsync(To(url).Receiver, _id, _body), StringComparison.Ordinal);
+        Assert.StartsWith("no ", await _courier.SendAsync(To(url).Receiver, _id, _body).WaitAsync(Patience), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -143,7 +146,7 @@ public sealed class CourierTests : IAsyncLifetime
         // The name passes when the file is read. Only at the try is it looked up.
         var (receivers, _) = StandIn.Named(("north-web", $"https://shop.example:{_there.Port}/told"));
         using var courier = new Courier(TimeSpan.FromSeconds(2), thisMachine: true, (_, _) => Task.FromResult(said.Select(IPAddress.Parse).ToArray()));
-        Assert.Equal("the address is not public", await courier.SendAsync(receivers.Of("north-web"), _id, _body));
+        Assert.Equal("the address is not public", await courier.SendAsync(receivers.Of("north-web"), _id, _body).WaitAsync(Patience));
         Assert.Empty(_there.Heard);
     }
 
@@ -169,7 +172,7 @@ public sealed class CourierTests : IAsyncLifetime
                 return await Courier.SocketAsync(address, port, cancel);
             });
         var clock = Stopwatch.StartNew();
-        Assert.Null(await courier.SendAsync(To(_there.Url).Receiver, _id, _body));
+        Assert.Null(await courier.SendAsync(To(_there.Url).Receiver, _id, _body).WaitAsync(Patience));
         Assert.Equal([IPAddress.Parse("127.0.0.2"), IPAddress.Loopback], tried);
         Assert.InRange(clock.Elapsed.TotalSeconds, 0, 2.5);
         Assert.Single(_there.Heard);
@@ -186,7 +189,7 @@ public sealed class CourierTests : IAsyncLifetime
                 tried++;
                 throw new SocketException((int)SocketError.ConnectionRefused);
             });
-        Assert.StartsWith("no answer:", await courier.SendAsync(To(_there.Url).Receiver, _id, _body), StringComparison.Ordinal);
+        Assert.StartsWith("no answer:", await courier.SendAsync(To(_there.Url).Receiver, _id, _body).WaitAsync(Patience), StringComparison.Ordinal);
         Assert.Equal(4, tried);
     }
 

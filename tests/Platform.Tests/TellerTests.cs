@@ -13,6 +13,9 @@ namespace Platform.Tests;
 /// </summary>
 public sealed class TellerTests(TestDatabase database) : IClassFixture<TestDatabase>, IAsyncLifetime
 {
+    /// <summary>No step here waits longer than this: a mistake has to make a test fail, not stand still.</summary>
+    static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
+
     readonly NpgsqlDataSource _source = Database.OpenWithPassword(database.Connection, "test");
     readonly WorkerSettings _settings = new() { TellTimeout = TimeSpan.FromSeconds(1), TellFirstDelay = TimeSpan.FromMinutes(1), TellAttempts = 3, FirstDelay = TimeSpan.FromMilliseconds(50) };
     readonly StandIn _web = new();
@@ -186,7 +189,7 @@ public sealed class TellerTests(TestDatabase database) : IClassFixture<TestDatab
         using var worker = new EventWorker(_source, new Inbox(_source), new Ledger(), _settings with { TellLook = TimeSpan.FromMilliseconds(50) }, new Lines<EventWorker>(_said), watch: Watch(null));
         await worker.StartAsync(CancellationToken.None);
         await Task.Delay(600);
-        await worker.StopAsync(CancellationToken.None);
+        await worker.StopAsync(CancellationToken.None).WaitAsync(Patience);
         Assert.Single(_said, line => line.Text == "no receivers are set (PLATFORM_RECEIVERS): nobody is told what was decided");
         Assert.True(_said.Count(line => line.Text == "north-web: 1 tellings wait, and no receiver is named for this feed") > 1);
     }
@@ -303,15 +306,18 @@ public sealed class TellerTests(TestDatabase database) : IClassFixture<TestDatab
         Assert.False(await hanging);
         await Decide("e1", "N-1");
         hanging = teller.TellOnceAsync("north-web");
-        while (_web.Heard.IsEmpty)
+        // Not for ever: with no telling there is nothing to send, and the receiver is never asked.
+        var asked = DateTime.UtcNow + Patience;
+        while (_web.Heard.IsEmpty && !hanging.IsCompleted && DateTime.UtcNow < asked)
             await Task.Delay(20);
+        Assert.NotEmpty(_web.Heard);
         await Decide("e2", "N-2", channel: "app");
         var start = DateTime.UtcNow;
         Assert.True(await teller.TellOnceAsync("north-app"));
         Assert.True(DateTime.UtcNow - start < TimeSpan.FromSeconds(3));
         Assert.Equal("told 1 -", await Row("N-2"));
         Assert.False(hanging.IsCompleted);
-        Assert.True(await hanging);
+        Assert.True(await hanging.WaitAsync(Patience));
         Assert.Equal("waiting 1 no answer in time", await Row("N-1"));
     }
 
@@ -329,7 +335,7 @@ public sealed class TellerTests(TestDatabase database) : IClassFixture<TestDatab
         var end = DateTime.UtcNow.AddSeconds(2.5);
         while (_app.Heard.Count < 5 && DateTime.UtcNow < end)
             await Task.Delay(20);
-        await _worker.StopAsync(CancellationToken.None);
+        await _worker.StopAsync(CancellationToken.None).WaitAsync(Patience);
         Assert.Equal(5, _app.Heard.Count);
         Assert.Equal(5, await database.AskAsync<long>("select count(*) from outbox where state = 'told'"));
     }
@@ -360,7 +366,7 @@ public sealed class TellerTests(TestDatabase database) : IClassFixture<TestDatab
             var end = DateTime.UtcNow.AddSeconds(20);
             while (_web.Heard.IsEmpty && DateTime.UtcNow < end)
                 await Task.Delay(20);
-            await worker.StopAsync(CancellationToken.None);
+            await worker.StopAsync(CancellationToken.None).WaitAsync(Patience);
             Assert.Single(_web.Heard);
             Assert.True(worker.ExecuteTask!.IsCompletedSuccessfully);
         }
@@ -407,7 +413,7 @@ public sealed class TellerTests(TestDatabase database) : IClassFixture<TestDatab
             var (worker, _) = Make(source);
             await worker.StartAsync(CancellationToken.None);
             await Task.Delay(300);
-            await worker.StopAsync(CancellationToken.None);
+            await worker.StopAsync(CancellationToken.None).WaitAsync(Patience);
             Assert.True(worker.ExecuteTask!.IsCompletedSuccessfully);
         }
         finally

@@ -165,7 +165,7 @@ public sealed class TellingTests
         var end = DateTime.UtcNow.AddSeconds(10);
         while (Volatile.Read(ref looks) < 9 && DateTime.UtcNow < end)
             await Task.Delay(10);
-        await worker.StopAsync(CancellationToken.None);
+        await worker.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20));
         Assert.Equal(["the look at the tellings failed", "the look at the tellings works again"], said.Lines);
     }
 }
