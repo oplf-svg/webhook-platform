@@ -108,6 +108,11 @@ the app its rights on the new table. Between the start of the new image and both
 image from before it runs on a database that has it. Start the migration and then `roles`, so that the app has its rights on
 it when a later image uses it.
 
+`db/006_shops.sql` adds row-level security to the tables of the orders, the totals, the stock and the tellings: while a
+transaction names a shop, it reaches that shop's rows only. While none is named, everything is there as before. No program names
+a shop yet, so the shops are not yet kept apart by the database. An image from before it runs on a database that has it. Start
+the migration; `roles` has nothing new to give.
+
 ## Settings
 
 They come from the environment. (ASP.NET would also read an `appsettings.json` in `/app`. There is none, and nothing can be

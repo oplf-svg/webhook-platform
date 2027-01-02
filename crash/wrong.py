@@ -79,6 +79,7 @@ def wrong_code():
     outage = "src/Platform.Data/Outage.cs"
     order, stock = "src/Platform.Core/Order.cs", "db/004_stock.sql"
     outbox = "db/005_outbox.sql"
+    shops = "db/006_shops.sql"
     lost = "src/Platform.Data/Lost.cs"
     aws, dynamo, aws_settings, store = "src/Platform.Receiving/Receiver.cs", "src/Platform.Lambda/Dynamo.cs", "src/Platform.Lambda/Settings.cs", "src/Platform.Receiving/Store.cs"
     healer = "src/Platform.Healer/Healer.cs"
@@ -340,6 +341,16 @@ def wrong_code():
         change("outbox.aside_in_silence", "The table takes a telling set aside without a reason", (quick,), outbox, ("  constraint a_telling_set_aside_has_a_reason check (state <> 'aside' or reason is not null),\n", "")),
         change("outbox.told_without_a_moment", "The table takes a telling that is told and does not say when", (quick,), outbox, ("  constraint told_has_its_moment check ((state = 'told') = (told_at is not null)),\n", "")),
         change("outbox.aside_without_a_moment", "The table takes a telling set aside that does not say when", (quick,), outbox, (",\n  constraint set_aside_has_its_moment check ((state = 'aside') = (aside_at is not null))", "")),
+        # The shops, each in its own rows.
+        change("shops.orders_open", "The table of the orders shows every shop to whoever named one", (quick,), shops, ("alter table orders enable row level security;\n", "")),
+        change("shops.totals_open", "The table of the totals shows every shop to whoever named one", (quick,), shops, ("alter table totals enable row level security;\n", "")),
+        change("shops.stock_open", "The table of the stock shows every shop to whoever named one", (quick,), shops, ("alter table stock enable row level security;\n", "")),
+        change("shops.outbox_open", "The table of the tellings shows every shop to whoever named one", (quick,), shops, ("alter table outbox enable row level security;\n", "")),
+        change("shops.owner_passes", "The owner of the stock's table is not held", (quick,), shops, ("alter table stock force row level security;\n", "")),
+        change("shops.every_shop", "The rule of the orders lets every shop through", (quick,), shops, ("on orders\n  using (coalesce(current_setting('platform.shop', true), '') in ('', shop))", "on orders\n  using (true)")),
+        change("shops.writes_for_another", "A named shop can write a total for another shop", (quick,), shops, ("on totals\n  using (coalesce(current_setting('platform.shop', true), '') in ('', shop))", "on totals\n  using (coalesce(current_setting('platform.shop', true), '') in ('', shop)) with check (true)")),
+        change("shops.none_named_sees_nothing", "Without a named shop there is no stock, which an older program never names", (quick,), shops, ("on stock\n  using (coalesce(current_setting('platform.shop', true), '') in ('', shop))", "on stock\n  using (current_setting('platform.shop', true) = shop)")),
+        change("shops.empty_is_a_name", "What a transaction leaves behind on its connection counts as a shop of no name", (quick,), shops, ("on outbox\n  using (coalesce(current_setting('platform.shop', true), '') in ('', shop))", "on outbox\n  using (current_setting('platform.shop', true) is null or current_setting('platform.shop', true) = shop)")),
         # The program "roles".
         change("roles.renames_the_stock", "The app may change which items there are, and whose", (quick,), roles, ('("stock", "select, update (pieces)")', '("stock", "select, update")')),
         change("roles.adds_to_the_stock", "The app may put new items into the stock", (quick,), roles, ('("stock", "select, update (pieces)")', '("stock", "select, insert, update (pieces)")')),
