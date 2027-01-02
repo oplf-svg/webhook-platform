@@ -239,7 +239,7 @@ class Process:
 class World:
     """A fresh database with the tables and some stock, and as many processes as a test wants."""
 
-    def __init__(self, postgres, folder, feeds, *, build, net=False, stock=None, **settings):
+    def __init__(self, postgres, folder, feeds, *, build, net=False, stock=None, receiver=None, **settings):
         self.postgres = postgres
         self.folder = folder
         self.feeds = feeds
@@ -258,6 +258,14 @@ class World:
         self.feeds_file = folder / "feeds.json"
         self.feeds_file.touch(mode=0o600)
         self.feeds_file.write_text(json.dumps({"feeds": [{"name": feed.name, "shop": feed.shop, "secrets": [feed.written()]} | ({"scheme": "github"} if feed.scheme == "github" else {}) for feed in feeds]}), encoding="utf-8")
+        # Who is told, for the workers and for an API with the worker inside. Without it nothing is told.
+        self.receiver = receiver
+        self.receivers_file = None
+        if receiver:
+            self.receivers_file = folder / "receivers.json"
+            self.receivers_file.touch(mode=0o600)
+            self.receivers_file.write_text(json.dumps(receiver.file()), encoding="utf-8")
+            self.settings = {"PLATFORM_TELL_TIMEOUT_MS": "1000", "PLATFORM_TELL_FIRST_DELAY_MS": "50"} | self.settings
         migrate = self._start("migrate", "worker", ["migrate"], [])
         assert migrate.wait() == 0, migrate.log.read_text(encoding="utf-8")
         # What each shop has when it begins, by shop and item.
@@ -283,6 +291,8 @@ class World:
             "PLATFORM_FAULTS": str(self.faults),
             "DOTNET_gcServer": "0",
         }
+        if self.receivers_file:
+            environment["PLATFORM_RECEIVERS"] = str(self.receivers_file)
         environment |= more or {}
         if port:
             environment["ASPNETCORE_URLS"] = f"http://127.0.0.1:{port}"
@@ -343,10 +353,12 @@ class World:
         wait_until("it is really stopped", lambda: is_stopped(pid))
 
     def unsettled(self):
-        return self.ask("select feed, event_id, state, attempts, reason from inbox where state in ('waiting', 'working') limit 10")
+        events = self.ask("select feed, event_id, state, attempts, reason from inbox where state in ('waiting', 'working') limit 10")
+        # And what is still to be told, when somebody is to be told.
+        return events + (self.ask("select feed, event_id, state, attempts, reason from outbox where state = 'waiting' limit 10") if self.receiver else [])
 
     def settle(self, seconds=60.0):
-        """Waits until no event waits any more and none is worked on."""
+        """Waits until no event waits any more and none is worked on, and nothing waits to be told."""
         try:
             wait_until("everything is settled", lambda: not self.unsettled(), seconds, 0.2)
         except AssertionError as problem:
@@ -363,6 +375,8 @@ class World:
     def end(self):
         for process in self.processes:
             process.end()
+        if self.receiver:
+            self.receiver.end()
         with contextlib.suppress(psycopg.Error), self.postgres.connect() as admin:
             admin.execute(f"drop database if exists {self.database} with (force)")
             admin.execute(f"drop role if exists {self.user}")

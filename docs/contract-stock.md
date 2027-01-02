@@ -2,7 +2,8 @@
 
 The claim is: **the last item sells exactly once, and who cannot have it is offered what is there.** It is about the same events
 as [the first page](contract.md), and all of that still holds. This page says what it means, so that the tests, the code and the
-SQL can each be checked against the same list. That everybody is also told what was decided comes next, and is not shown yet.
+SQL can each be checked against the same list. That everybody is also told what was decided stands on
+[a page of its own](contract-telling.md).
 
 ## Words
 
@@ -16,7 +17,8 @@ SQL can each be checked against the same list. That everybody is also told what 
 ## What a worker does with an order
 
 In one transaction, always in this order, so that two workers never wait for each other in a circle: mark the event as done, look
-up the offer if it answers one, reserve, write the order, and add to the total of the shop if it is accepted. If any of it fails,
+up the offer if it answers one, reserve, write the order, add to the total of the shop if it is accepted, and write
+[what is to be told](contract-telling.md) if anybody is. If any of it fails,
 none of it has happened, and the pieces are back.
 
 | File | Gets | Returns | Must hold, whoever else runs at the same moment |

@@ -41,10 +41,18 @@ switch (args)
         return await Lost.RunAsync(Setting, Console.Out, Console.Error, CancellationToken.None);
 
     case []:
-        builder.Services.AddSingleton(Database.Open(Setting, "worker"));
-        builder.Services.AddSingleton(WorkerSettings.Read(builder.Configuration));
+        var pool = Database.Open(Setting, "worker");
+        var settings = WorkerSettings.Read(builder.Configuration);
+        var receivers = Receivers.FromSetting(Setting);
+        builder.Services.AddSingleton(pool);
+        builder.Services.AddSingleton(settings);
         builder.Services.AddSingleton<Inbox>();
-        builder.Services.AddSingleton<Ledger>();
+        builder.Services.AddSingleton(new Ledger(receivers));
+        // Without receivers there is no teller, and the worker is as it was before there was one.
+        if (receivers is not null)
+            builder.Services.AddSingleton(services => Teller.For(receivers, pool, settings, services.GetRequiredService<ILogger<Teller>>())!);
+        // Also without receivers: what is left from when there were some must not wait in silence.
+        builder.Services.AddSingleton(services => new TellingWatch(pool, receivers, settings, services.GetRequiredService<ILogger<TellingWatch>>()));
         builder.Services.AddHostedService<EventWorker>();
         builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(15));
         var host = builder.Build();

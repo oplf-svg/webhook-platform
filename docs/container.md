@@ -104,9 +104,9 @@ order for an item that is in no stock is set aside, and nothing in the image fil
 the app its rights on the new table. Between the start of the new image and both of these, an order fails and is set aside after
 5 tries. Sending it again does not bring it back.
 
-`db/005_outbox.sql` brings a table for what is to be told about a verdict. It only adds, and no program writes into it yet. An
-image from before it runs on a database that has it. Start the migration and then `roles`, so that the app has its rights on
-it when a later image uses it.
+`db/005_outbox.sql` brings a table for what is to be [told about a verdict](contract-telling.md). It only adds. An image from
+before it runs on a database that has it, and writes nothing there. An image from after it needs it only when
+`PLATFORM_RECEIVERS` is set: start the migration and then `roles` before you set it. Without them the worker takes no event, says why, and goes on when they are there.
 
 `db/006_shops.sql` adds row-level security to the tables of the orders, the totals, the stock and the tellings: while a
 transaction names a shop, it reaches that shop's rows only. While none is named, everything is there as before. No program names
@@ -128,7 +128,9 @@ Anything else that is wrong stops the start too, with the message of what could 
 | `PLATFORM_LIVE_REPOSITORY` | `lost` | The repository whose finished runs are looked for, as `owner/name` |
 | `PLATFORM_LOST_ACCEPTED` | `lost` | The address of its `accepted-losses.json`, beginning with `https://raw.githubusercontent.com/`. Its part `azure` is read |
 | `PLATFORM_FEEDS` | API | The path of the file with the feeds. It is read once, so other feeds need a new start |
-| `PLATFORM_WORKER` | API | `inside`: the API also runs the worker, in the same process, with a pool of its own under the name `worker`. Not set or empty: the API alone. Any other word stops the start. The worker's pool then holds at most `PLATFORM_LOOPS` + 1 connections, and `Maximum Pool Size` is the API's alone |
+| `PLATFORM_RECEIVERS` | Worker, and the API with `PLATFORM_WORKER=inside` | The path of the file with the [receivers](contract-telling.md). It is read once. Not set or empty: nothing is told. The worker then needs a way out to them |
+| `PLATFORM_TELL_TIMEOUT_MS`, `PLATFORM_TELL_ATTEMPTS`, `PLATFORM_TELL_FIRST_DELAY_MS`, `PLATFORM_TELL_LOOK_MS` | The same | Whole numbers above 0. Without them 10000, 8, 30000 and 300000. The first is at most 10000 |
+| `PLATFORM_WORKER` | API | `inside`: the API also runs the worker, in the same process, with a pool of its own under the name `worker`. Not set or empty: the API alone. Any other word stops the start. The worker's pool then holds at most `PLATFORM_LOOPS` + 1 connections, and one more for each receiver, and `Maximum Pool Size` is the API's alone |
 | `PLATFORM_LOOPS`, `PLATFORM_LEASE_MS`, `PLATFORM_PAUSE_MS`, `PLATFORM_MAX_ATTEMPTS`, `PLATFORM_FIRST_DELAY_MS`, `PLATFORM_TROUBLE_DELAY_MS` | Worker, and the API with `PLATFORM_WORKER=inside` | Whole numbers above 0. Without them 4, 30000, 250, 5, 1000 and 5000 |
 
 ## The box

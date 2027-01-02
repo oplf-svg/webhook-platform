@@ -16,7 +16,7 @@
   it is fair.
 - **A refusal writes the row too.** So the number that it offers is the one that it decided on, and nobody takes a piece before
   the refusal is committed. It costs a write for each refusal, and all who want the same item wait for each other.
-- **Not covered.** Telling the buyer, which comes next. New stock and cancelled orders. Fairness. The stock of a shop is no
+- **Not covered.** Telling the buyer, which [note 3](0003-telling.md) added. New stock and cancelled orders. Fairness. The stock of a shop is no
   secret from its own buyers.
 - **What would make me change this.** One item that thousands want in the same second: they wait for one row, one after the
   other. Pieces that have to be held for a buyer: that needs a time limit, and somebody who gives them back.

@@ -6,6 +6,7 @@ import random
 import pytest
 
 from feed import Courier, Feed, Sender, Sent
+from receiver import Receivers
 from world import BUILD, Postgres, World
 
 SEED = int(os.environ.get("CRASH_SEED") or random.SystemRandom().randrange(10**9))
@@ -33,6 +34,12 @@ def postgres():
 @pytest.fixture
 def feeds():
     return [Feed("north-web", "north"), Feed("north-app", "north"), Feed("south-web", "south"), Feed("south-app", "south")]
+
+
+@pytest.fixture
+def receiver(feeds, seed):
+    """Who hears what is decided. A test that wants it told gives it to its world."""
+    return Receivers(feeds, seed)
 
 
 @pytest.fixture

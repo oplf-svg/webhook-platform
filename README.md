@@ -10,13 +10,13 @@ as they happen.
 ## The claim
 
 > No event is lost or handled twice, and forged ones are refused. The last item sells exactly once, and who cannot have it is
-> offered what is there.
+> offered what is there. Where a receiver is named, it hears what was decided, at least once.
 
 Every pull request has to show it again:
 
 | | |
 |---|---|
-| [What it has to survive](docs/contract.md), [GitHub's deliveries](docs/contract-github.md) and [the last item](docs/contract-stock.md) | 18, 11 and 19 things that can happen, and what must be true afterwards |
+| [What it has to survive](docs/contract.md), [GitHub's deliveries](docs/contract-github.md), [the last item](docs/contract-stock.md) and [the telling](docs/contract-telling.md) | 18, 11, 19 and 17 things that can happen, and what must be true afterwards |
 | [One at a time](crash/test_steps.py) | Each of them alone, most of them at a place that is known. A process is killed right after it stored an event, or stops in the middle of its transaction and goes on much later |
 | [Everything at once](crash/test_storm.py) | Real processes are killed at every step and at any other moment, connections are cut and the database is killed, while events come twice, late, changed and forged, and while many want the same few pieces. Every run is different |
 | [Counted from outside](crash/count.py) | A program in another language knows what it sent. It reads the tables itself, compares, and decides every order once more |
@@ -32,7 +32,8 @@ flowchart LR
   feed[Feed] -- signed event --> api[API: check, store, then say yes]
   api --> inbox[(Inbox)]
   inbox -- claim --> worker[Worker]
-  worker -- one transaction --> effect[(Mark, pieces, the order with its verdict, and the total of what was accepted)]
+  worker -- one transaction --> effect[(Mark, pieces, the order with its verdict, the total of what was accepted, and what is to be told)]
+  effect -. signed, at least once .-> receiver[Receiver of the feed]
   worker -. cannot be understood or decided, or failed five times .-> person[Set aside, for a person]
 ```
 
@@ -43,6 +44,8 @@ flowchart LR
 - **The mark and the effect are one transaction.** A crash repeats the work but never the effect.
 - **One statement decides and takes.** Two who want the last piece meet at its row. The second waits, and then sees what is left. A
   yes to that is a new order, and nothing is held for it. Why it is built so stands in a [note](docs/decisions/0002-stock.md).
+- **What is told is written with the verdict,** and sent afterwards, [signed, until the receiver says yes](docs/contract-telling.md).
+  A receiver can hear it twice, and knows it by its id. A slow one holds up only itself.
 - **A claim ends by itself.** A worker that comes back too late finds that its claim is gone, and changes nothing.
 - **What fails does not block and does not disappear.** It is tried again, each time later, and is then set aside with its
   reason. Trouble with the database does not count against an event: it waits longer each time, for as long as it takes.
@@ -80,8 +83,10 @@ turns red when this .NET is more than 14 days behind a security release.
 
 ## What it does not do yet
 
-- Exactly once holds for what is in this database. Calls to others need an id of their own, and come later.
-- Nobody is told yet what was decided. That comes next. Nothing fills the stock yet either: the tests put it there.
+- Exactly once holds for what is in this database. A receiver that is told a verdict can hear it twice, and has to know it
+  by its id.
+- A receiver is told only where one is set, and that is nowhere yet. It has not run against one on the internet, and a person
+  has no tool yet for what was set aside. Nothing fills the stock yet either: the tests put it there.
 - Events are kept for ever, and a person has no tool yet to look at what was set aside.
 - The shops' orders run nowhere but in tests. What runs is the receiver of GitHub's news, on AWS, Azure and Google Cloud, each
   with a store of its own. [cloud-labs](https://github.com/oplf-svg/cloud-labs) deploys it and says what it does there.

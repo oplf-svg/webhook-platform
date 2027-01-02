@@ -80,6 +80,8 @@ def wrong_code():
     order, stock = "src/Platform.Core/Order.cs", "db/004_stock.sql"
     outbox = "db/005_outbox.sql"
     shops = "db/006_shops.sql"
+    teller, courier, receivers = (f"src/Platform.Data/{name}.cs" for name in ("Teller", "Courier", "Receivers"))
+    watch, program = "src/Platform.Data/TellingWatch.cs", "src/Platform.Worker/Program.cs"
     lost = "src/Platform.Data/Lost.cs"
     aws, dynamo, aws_settings, store = "src/Platform.Receiving/Receiver.cs", "src/Platform.Lambda/Dynamo.cs", "src/Platform.Lambda/Settings.cs", "src/Platform.Receiving/Store.cs"
     healer = "src/Platform.Healer/Healer.cs"
@@ -94,7 +96,10 @@ def wrong_code():
     # In Ledger, between taking the pieces and writing the order down.
     after_reserve = '        Fault.At("worker.after_reserve");\n'
     after_effect, commit = '        Fault.At("worker.after_effect");\n', "        await transaction.CommitAsync();\n"
-    transaction = mark + after_mark + effect + after_effect + commit
+    # What is to be told, written between the effect and the commit.
+    tell = ('        // What is told is written together with what it tells: both happen, or neither.\n        if (verdict is not null)\n'
+            '            await ledger.TellAsync(claim, (Order)order, verdict, connection, transaction);\n        Fault.At("worker.after_tell");\n')
+    transaction = mark + after_mark + effect + after_effect + tell + commit
     again = "        await using var second = await connection.BeginTransactionAsync();\n"
     unreadable = "            await GiveBackAsync(claim, problem.Message, TimeSpan.Zero, forGood: true);\n"
 
@@ -205,15 +210,15 @@ def wrong_code():
         change("database.yes_before_the_disk", "The database says yes before it is on the disk", (steps,), database, ("-c statement_timeout=5s", "-c synchronous_commit=off -c statement_timeout=5s"), steps="test_11"),
         # What is done with it.
         change("work.effect_before_the_mark", "The effect is made first, and marked in a second transaction", (steps, storm), worker,
-               (transaction, effect + commit + after_effect + again + mark.replace("transaction)", "second)") + after_mark + commit.replace("transaction", "second")), steps="test_7"),
+               (transaction, effect + tell + commit + after_effect + again + mark.replace("transaction)", "second)") + after_mark + commit.replace("transaction", "second")), steps="test_7"),
         change("work.mark_before_the_effect", "It is marked first, and the effect is made in a second transaction", (steps, storm), worker,
-               (transaction, mark + commit + after_mark + again + effect.replace("transaction)", "second)") + after_effect + commit.replace("transaction", "second")), steps="test_7"),
+               (transaction, mark + commit + after_mark + again + effect.replace("transaction)", "second)") + after_effect + tell.replace("transaction)", "second)") + commit.replace("transaction", "second")), steps="test_7"),
         change("work.ignores_the_loss", "A worker goes on although it lost its claim", (steps,), worker, (mark, "        await inbox.FinishAsync(claim, connection, transaction);\n"), steps="test_8"),
         change("work.never_commits", "Nothing is ever committed", (quick,), worker, (commit, "        await transaction.RollbackAsync();\n")),
         change("work.gives_up_at_once", "A step that fails once is not tried again", (quick,), worker, ("settings.DelayAfter(claim.Attempt), forGood: false)", "settings.DelayAfter(claim.Attempt), forGood: true)")),
         change("work.trouble_counts", "Trouble with the database counts against the event", (quick, steps), worker, ("forGood: false, counts: false", "forGood: false, counts: true"), steps="test_14"),
-        change("work.all_loops_are_careless", "Every loop takes what may have killed its worker", (steps,), worker, ("LoopAsync(number == 0, stop)", "LoopAsync(number >= 0, stop)"), steps="test_12"),
-        change("work.no_loop_is_careful", "No loop takes what a dead worker had", (steps, storm), worker, ("LoopAsync(number == 0, stop)", "LoopAsync(number < 0, stop)"), steps="test_7"),
+        change("work.all_loops_are_careless", "Every loop takes what may have killed its worker", (steps,), worker, ("(number == 0), stop)", "(number >= 0), stop)"), steps="test_12"),
+        change("work.no_loop_is_careful", "No loop takes what a dead worker had", (steps, storm), worker, ("(number == 0), stop)", "(number < 0), stop)"), steps="test_7"),
         change("work.aside_in_silence", "Nobody hears what is set aside", (steps,), worker, ("                SetAside(log, aside.Feed, aside.EventId, aside.Attempts, aside.Reason);", "                _ = aside;"), steps="test_12"),
         change("work.everything_is_trouble", "A mistake is waited out as if it was an outage", (quick, steps), "src/Platform.Data/Trouble.cs",
                ('code[..2] is "08" or "53" or "57" or "58" || code is "40001" or "40P01" or "55P03" or "55006"', "code.Length > 0"), steps="test_17"),
@@ -256,8 +261,8 @@ def wrong_code():
         change("stock.taken_apart", "The pieces are taken for good before the order is written", (quick,), ledger,
                (after_reserve, '        await using (var apart = new NpgsqlCommand("commit; begin", connection, transaction))\n            await apart.ExecuteNonQueryAsync();\n' + after_reserve)),
         change("stock.given_back_twice", "What was taken back with the transaction is given back once more", (quick,), worker,
-               ('            await GiveBackAsync(claim, $"a step failed', '            await using var back = source.CreateCommand($"update stock set pieces = pieces + {Order.Read(claim.Body).Quantity}");\n            await back.ExecuteNonQueryAsync();\n'
-                '            await GiveBackAsync(claim, $"a step failed')),
+               ('        await GiveBackAsync(claim, $"a step failed', '        await using var back = source.CreateCommand($"update stock set pieces = pieces + {Order.Read(claim.Body).Quantity}");\n            await back.ExecuteNonQueryAsync();\n'
+                '        await GiveBackAsync(claim, $"a step failed')),
         change("stock.unknown_is_sold_out", "An item that nobody knows is sold out", (quick, steps, storm), ledger,
                ('throw new UndecidableException("nobody knows the item")', "new Verdict(Verdict.SoldOut, null)"), steps="test_stock_5_an_item"),
         change("stock.unknown_is_tried_again", "An order that nobody can decide is tried again and again", (quick, steps), worker,
@@ -277,7 +282,7 @@ def wrong_code():
                ('root.TryGetProperty("instead_of", out _) ?', 'root.TryGetProperty("instead_of", out var answered) && answered.ValueKind == JsonValueKind.String ?')),
         # One process for both (PLATFORM_WORKER=inside).
         change("one.no_worker", "With PLATFORM_WORKER=inside the API takes events, and nothing makes their effect", (quick, steps), api,
-               ("builder.Services.AddHostedService(services => new EventWorker(pool, work, new Ledger(), settings, services.GetRequiredService<ILogger<EventWorker>>()));", "_ = (pool, settings);"),
+               ("builder.Services.AddHostedService(services => new EventWorker(pool, work, new Ledger(receivers), settings, services.GetRequiredService<ILogger<EventWorker>>(),\n                teller: Teller.For(receivers, pool, settings, services.GetRequiredService<ILogger<Teller>>()),\n                watch: new TellingWatch(pool, receivers, settings, services.GetRequiredService<ILogger<TellingWatch>>())));", "_ = (pool, settings);"),
                steps="test_7_one"),
         change("one.any_word", "Another word than \"inside\" also puts the worker into the API", (quick,), api, ('"inside" => true,', '"inside" or "yes" => true,')),
         change("one.stop_together", "Asked to stop, the server and the worker end at the same moment, so an event taken at the end may wait", (quick,), api,
@@ -351,6 +356,57 @@ def wrong_code():
         change("shops.writes_for_another", "A named shop can write a total for another shop", (quick,), shops, ("on totals\n  using (coalesce(current_setting('platform.shop', true), '') in ('', shop))", "on totals\n  using (coalesce(current_setting('platform.shop', true), '') in ('', shop)) with check (true)")),
         change("shops.none_named_sees_nothing", "Without a named shop there is no stock, which an older program never names", (quick,), shops, ("on stock\n  using (coalesce(current_setting('platform.shop', true), '') in ('', shop))", "on stock\n  using (current_setting('platform.shop', true) = shop)")),
         change("shops.empty_is_a_name", "What a transaction leaves behind on its connection counts as a shop of no name", (quick,), shops, ("on outbox\n  using (coalesce(current_setting('platform.shop', true), '') in ('', shop))", "on outbox\n  using (current_setting('platform.shop', true) is null or current_setting('platform.shop', true) = shop)")),
+        # Telling. See docs/contract-telling.md.
+        change("teller.after_the_commit", "What is to be told is written after the verdict is committed, and a worker that dies between the two tells nothing", (steps,), worker,
+               ('        if (verdict is not null)\n            await ledger.TellAsync(claim, (Order)order, verdict, connection, transaction);\n', ""),
+               ('        Fault.At("worker.after_commit");\n', '        Fault.At("worker.after_commit");\n        if (verdict is not null)\n            await ledger.TellAsync(claim, (Order)order, verdict, connection, null!);\n'), steps="test_telling_6"),
+        change("teller.only_the_accepted", "Who was refused is not told", (quick,), worker, ("        if (verdict is not null)\n            await ledger.TellAsync(", "        if (verdict is { Says: Verdict.Accepted })\n            await ledger.TellAsync(")),
+        change("teller.unnamed_in_silence", "A feed that no receiver is named for is left out without a word", (quick,), ledger, ("        if (receivers is null)\n            return;\n", "        if (receivers is null || !receivers.Has(claim.Feed))\n            return;\n")),
+        change("teller.told_before_it_is", "A telling counts as told before anybody has it", (quick,), teller,
+               ("        var why = await courier.SendAsync(", "        await outbox.ToldAsync(telling);\n        var why = await courier.SendAsync(")),
+        change("teller.aside_in_silence", "A telling is set aside and the log says nothing", (quick,), teller, ("                NotToBeTold(log, feed, telling.EventId, telling.Attempt, why);", "                _ = why;")),
+        change("teller.one_loop_for_all", "One loop tells all receivers in turn, and one that hangs holds up the others", (quick,), worker,
+               ("var tell = teller?.Feeds.Select(feed => LoopAsync(() => teller.TellOnceAsync(feed), stop)) ?? [];",
+                "var tell = teller is null ? [] : new[] { LoopAsync(async () => { var any = false; foreach (var feed in teller.Feeds) any |= await teller.TellOnceAsync(feed); return any; }, stop) };")),
+        change("teller.not_inside", "The API with the worker inside writes what is to be told and never tells it", (steps,), api, ("                teller: Teller.For(receivers, pool, settings, services.GetRequiredService<ILogger<Teller>>()),", "                teller: null,"), steps="test_telling_1"),
+        change("one.receiver_of_no_feed", "With the worker inside, a receiver for a feed that does not exist does not stop the start", (quick,), api, ("receivers.Feeds.Any(name => feeds.Find(name).Name.Length == 0)", "receivers.Feeds.Any(name => name.Length == 0)")),
+        change("courier.another_id", "Each try has an id of its own, so a receiver cannot know a repeat", (quick,), courier, ('var name = id.ToString("D");', 'var name = Guid.NewGuid().ToString("D");')),
+        change("courier.another_body", "Each try has bytes of its own", (quick,), courier,
+               ("        var signatures = string.Join(", "        body = [.. body, .. System.Text.Encoding.ASCII.GetBytes(\" \" + time)];\n        var signatures = string.Join(")),
+        change("courier.old_time", "Every try is signed with the same old time, which a careful receiver refuses", (quick,), courier, ("_clock.GetUtcNow().ToUnixTimeSeconds()", "1_790_000_000L")),
+        change("courier.a_redirect_is_a_yes", "A redirect counts as taken", (quick,), courier, ("answer.IsSuccessStatusCode ?", "(int)answer.StatusCode < 400 ?")),
+        change("courier.follows_redirects", "A redirect is followed, to wherever the receiver says", (quick,), courier, ("AllowAutoRedirect = false,", "AllowAutoRedirect = true,")),
+        change("courier.reads_the_answer", "The whole answer is read, however long it is", (quick,), courier, ("HttpCompletionOption.ResponseHeadersRead", "HttpCompletionOption.ResponseContentRead")),
+        change("courier.uses_a_proxy", "A proxy of the environment connects for us, and the address is never looked at", (quick,), courier, ("UseProxy = false,", "UseProxy = true,")),
+        change("courier.first_address_takes_all", "An address that never answers takes the whole try, and the next one is not tried", (quick,), courier, ("            share.CancelAfter(_timeout / (some.Count + 1));\n", "")),
+        change("courier.every_address", "Every address of a name is tried, however many it says", (quick,), courier, (".Take(MostAddresses)", ".Take(100)")),
+        change("watch.orphans_in_silence", "What nobody can send is set aside without a line for it", (quick,), watch, ("                NotToBeTold(log, aside.Feed, aside.EventId, aside.Attempts, aside.Reason);", "                _ = aside;")),
+        change("watch.nobody_counted", "Nobody says what waits for a feed without a receiver", (quick,), watch, ("                WaitingForNobody(log, feed, count);", "                _ = count;")),
+        change("watch.aside_not_counted", "What is set aside is not counted, so a worker that died before saying so leaves it in silence", (quick,), watch, ("                SetAsideAndWaiting(log, feed, count);", "                _ = count;")),
+        change("watch.sets_aside_at_the_start", "The look at the start sets aside, after a long stop, what another copy may be about to send", (quick,), watch, ("        if (setAside)\n", "        if (setAside || _known.Length > 0)\n")),
+        change("watch.nobody_told_in_silence", "A worker without receivers does not say that nobody is told", (quick,), watch, ("            NobodyIsTold(log);", "            _ = log;")),
+        change("watch.not_in_the_worker", "The worker does not look at what waits in silence", (steps,), program,
+               ("        builder.Services.AddSingleton(services => new TellingWatch(pool, receivers, settings, services.GetRequiredService<ILogger<TellingWatch>>()));\n", ""), steps="test_telling_16"),
+        change("watch.too_soon", "What nobody here can send is set aside after the first wait, although all tries take far longer", (quick,), settings, ("Enumerable.Range(1, TellAttempts - 1)", "Enumerable.Range(1, 1)")),
+        change("watch.no_floor", "With one try, what nobody here can send is set aside before another copy could send it", (quick,), settings, ("Math.Max((TellLease + TellLook).Ticks, ", "Math.Max(0L, ")),
+        change("teller.never_asks", "Nobody asks whether tellings can be written, and the worker ends at the first one", (quick,), teller, ("        var why = await (Ask ?? outbox.WhyNotReadyAsync)();", "        string? why = null;\n        await Task.Yield();")),
+        change("teller.yes_for_ever", "A yes is never asked again, and a right that is taken back uses up the tries of orders", (quick,), teller, ("(_ready.Result ? settings.TellLook : settings.TroubleDelay)", "(_ready.Result ? TimeSpan.MaxValue : settings.TroubleDelay)")),
+        change("teller.doubt_changes_nothing", "An error that says something is missing does not make the worker look", (quick,), teller, ("                _ready = null;\n", "                _ = _ready;\n")),
+        change("teller.an_order_pays", "An order whose telling cannot be written pays with a try", (quick,), worker, ("            teller.Doubt();\n            if (await teller.ReadyAsync())", "            if (await teller.ReadyAsync())")),
+        change("watch.fails_in_silence", "The look fails for as long as the database is in trouble, and no line says so", (quick,), worker,
+               ("                if (!failing)\n                    LookFailed(log, problem);\n", "")),
+        change("watch.works_again_in_silence", "Nobody says that the look works again", (quick,), worker, ("                        LookWorks(log);", "                        _ = log;")),
+        change("teller.takes_when_not_ready", "Events are taken although their tellings cannot be written, and their tries are used up", (quick,), worker, ("        if (teller is not null && !await teller.ReadyAsync())\n            return false;\n", "")),
+        change("courier.any_headers", "Headers of any length are taken", (quick,), courier, ("MaxResponseHeadersLength = 8,", "MaxResponseHeadersLength = 64,")),
+        change("courier.any_address", "An address is connected to whatever it turns out to be", (quick,), courier,
+               ("if (addresses.Length == 0 || !addresses.All(address => plain ? _thisMachine && IPAddress.IsLoopback(address) : Receivers.IsPublic(address)))", "if (addresses.Length == 0 || plain && !_thisMachine)")),
+        change("courier.one_good_address_is_enough", "A name with one public address among private ones is connected to", (quick,), courier, ("!addresses.All(address =>", "!addresses.Any(address =>")),
+        change("receivers.cloud_identity", "The address where a cloud says who the program is counts as public", (quick,), receivers, ("                || (b[0] == 169 && b[1] == 254)\n", "")),
+        change("receivers.own_network", "An address of a network of one's own counts as public", (quick,), receivers, ("return !(b[0] is 0 or 10 or 127 ||", "return !(b[0] is 0 or 127 ||")),
+        change("receivers.in_the_clear", "An address without encryption is taken", (quick,), receivers, ("        if (url.Scheme != Uri.UriSchemeHttps)\n", "        if (url.Scheme != Uri.UriSchemeHttps && url.Scheme != Uri.UriSchemeHttp)\n")),
+        change("receivers.this_machine_for_all", "A build that is meant to be used takes an address on this machine", (quick,), receivers, ("url.Scheme == Uri.UriSchemeHttp && thisMachine && here", "url.Scheme == Uri.UriSchemeHttp && here")),
+        change("receivers.any_name", "A receiver for GitHub's feed, which nothing is decided about, is taken", (quick,), receivers, ("            if (entry.Feed.StartsWith(Core.Feeds.GitHubPrefix, StringComparison.Ordinal))\n", "            if (entry.Feed.Length == 0)\n")),
+        change("receivers.tries_too_soon", "Eight tries are over within minutes", (quick,), settings, ("Math.Pow(4, Math.Clamp(attempt, 1, 12) - 1)", "Math.Pow(1, Math.Clamp(attempt, 1, 12) - 1)")),
         # The program "roles".
         change("roles.renames_the_stock", "The app may change which items there are, and whose", (quick,), roles, ('("stock", "select, update (pieces)")', '("stock", "select, update")')),
         change("roles.adds_to_the_stock", "The app may put new items into the stock", (quick,), roles, ('("stock", "select, update (pieces)")', '("stock", "select, insert, update (pieces)")')),

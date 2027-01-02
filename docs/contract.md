@@ -113,7 +113,7 @@ There are two layers, and each is tested alone:
 | 14 | Somebody holds what an event needs, for longer than five attempts would take | It waits. Then it is done |
 | 15 | A worker is asked to stop, also inside the API | It finishes what it has and claims nothing more. Inside the API, the API first finishes its requests |
 | 16 | The standby of the database does not answer | Nothing is accepted that only one of the two has |
-| 17 | The tables are missing, or a right | The API is not ready, and the worker ends and says so. Inside the API, the whole process ends with 1 |
+| 17 | The tables are missing, or a right | The API is not ready, and the worker ends and says so. Inside the API, the whole process ends with 1. The table of the [tellings](contract-telling.md) is another matter: see its row 14 |
 | 18 | The same order number comes from two channels of a shop, or again from one of them with another id | From two channels: two orders. Again from one: one order, and the second event is set aside with a reason |
 
 The counting is done from outside, by a program in another language that knows what it sent and reads the tables itself.

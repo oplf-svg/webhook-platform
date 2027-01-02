@@ -708,7 +708,7 @@ def test_the_safety_net_alone(make_world, sent, make_sender, feeds, tmp_path, mo
 def test_the_build_for_production_has_no_faults(make_world, sent, make_sender, feeds):
     """The same settings that kill a test build do nothing to the one that is meant to be used."""
     # The worker's loop is in Platform.Data, which the worker and the API (for PLATFORM_WORKER=inside) both bring.
-    for dll, point in (("api/Platform.Api.dll", "api.after_store"), ("worker/Platform.Data.dll", "worker.after_claim"), ("api/Platform.Data.dll", "worker.after_claim")):
+    for dll, point in (("api/Platform.Api.dll", "api.after_store"), ("worker/Platform.Data.dll", "worker.after_claim"), ("api/Platform.Data.dll", "worker.after_claim"), ("worker/Platform.Data.dll", "teller.after_send"), ("worker/Platform.Data.dll", "teller.after_again")):
         assert point.encode("utf-16-le") in (BUILD / "faults" / dll).read_bytes()
         assert point.encode("utf-16-le") not in (BUILD / "release" / dll).read_bytes()
     world = make_world("release")
@@ -721,6 +721,188 @@ def test_the_build_for_production_has_no_faults(make_world, sent, make_sender, f
     check(world, sent)
     assert world.reached() == []
     assert api.alive and worker.alive and both.alive
+
+
+# What is told. The numbers are those of the table in docs/contract-telling.md.
+
+def telling_world(make_world, receiver, **settings):
+    """One piece of one item, three of another, and somebody who hears what is decided."""
+    return make_world(receiver=receiver, stock={("north", "LAST"): 1, ("north", "FEW"): 3}, **settings)
+
+
+def every_verdict(sender, feeds):
+    """The last piece and one who comes too late for it, one who is offered what is there, and one of another shop."""
+    for event in (order(feeds[0], "N-1", sku="LAST"), order(feeds[1], "N-2", sku="LAST"), order(feeds[0], "N-3", sku="FEW", quantity=5),
+                  order(feeds[2], "N-5")):
+        assert sender.deliver(event) == 202
+
+
+def states(world):
+    return dict(world.ask("select state, count(*) from outbox group by state"))
+
+
+@pytest.mark.parametrize("inside", [False, True], ids=["apart", "inside"])
+def test_telling_1_each_verdict_is_told(make_world, sent, make_sender, feeds, receiver, inside):
+    world = telling_world(make_world, receiver)
+    world.api(inside=inside)
+    if not inside:
+        world.worker()
+    sender = make_sender(world)
+    every_verdict(sender, feeds)
+    world.settle()
+    # And the answer to the offer.
+    sender.deliver(order(feeds[0], "N-4", sku="FEW", quantity=3, instead_of="N-3"))
+    check(world, sent)
+    assert states(world) == {"told": 5}
+    assert len(receiver.all()) == 5
+
+
+@pytest.mark.parametrize("how", ["no", "hang", "redirect"])
+def test_telling_3_a_receiver_that_does_not_take_it(make_world, sent, make_sender, feeds, receiver, how):
+    """Only one feed's receiver is like that. The others hear theirs while it is still tried."""
+    receiver.answers["north-web"] = how
+    world = telling_world(make_world, receiver, PLATFORM_TELL_FIRST_DELAY_MS="200")
+    world.api()
+    world.worker()
+    sender = make_sender(world)
+    for number in range(6):
+        sender.deliver(order(feeds[0], f"N-slow-{number}"))
+    wait_until("the receiver was asked", lambda: any(one.feed == "north-web" for one in receiver.all()))
+    for number in range(6):
+        sender.deliver(order(feeds[2], f"N-{number}"))
+    wait_until("the other feed has heard all of its own", lambda: sum(one.feed == "south-web" for one in receiver.all()) == 6, 3)
+    assert world.one("select count(*) from outbox where feed = 'north-web' and state = 'told'") == 0
+    receiver.answers["north-web"] = "yes"
+    check(world, sent)
+    assert states(world) == {"told": 12}
+    assert not [one for one in receiver.all() if one.feed == "elsewhere"]
+
+
+def test_telling_4_an_answer_without_end_is_not_read(make_world, sent, make_sender, feeds, receiver):
+    receiver.answers["north-web"] = "endless"
+    world = telling_world(make_world, receiver)
+    world.api()
+    world.worker()
+    sender = make_sender(world)
+    for number in range(5):
+        sender.deliver(order(feeds[0], f"N-{number}"))
+    wait_until("all are told", lambda: states(world) == {"told": 5}, 4)
+    check(world, sent)
+
+
+@pytest.mark.parametrize("point", ["teller.after_take", "teller.after_send", "teller.after_mark"])
+def test_telling_10_the_sender_is_killed(make_world, sent, make_sender, feeds, receiver, point):
+    world = telling_world(make_world, receiver)
+    world.api()
+    doomed = world.worker("doomed", [f"{point}:kill:2"])
+    every_verdict(make_sender(world), feeds)
+    assert doomed.wait() == -9
+    assert world.reached() == [(doomed.pid, point, "kill")]
+    world.worker("next")
+    check(world, sent)
+    assert states(world) == {"told": 4}
+
+
+def test_telling_10_a_sender_stops_for_longer_than_it_may(make_world, sent, make_sender, feeds, receiver):
+    world = telling_world(make_world, receiver)
+    world.api()
+    slow = world.worker("slow", ["teller.after_send:stop:1"])
+    sender = make_sender(world)
+    sender.deliver(order(feeds[0], "N-1"))
+    world.wait_for_stop("teller.after_send")
+    world.worker("fast")
+    world.settle()
+    slow.go_on()
+    wait_until("the slow one notices that it was no longer its own", lambda: b"was no longer ours" in slow.log.read_bytes())
+    check(world, sent)
+    # Heard twice, which is allowed, and both times the same.
+    assert len(receiver.all()) == 2 and len({(one.id, one.body) for one in receiver.all()}) == 1
+
+
+def test_telling_5_a_receiver_that_is_never_there(make_world, sent, make_sender, feeds, receiver):
+    receiver.answers["north-web"] = "no"
+    world = telling_world(make_world, receiver, PLATFORM_TELL_ATTEMPTS="3")
+    world.api()
+    world.worker()
+    sender = make_sender(world)
+    sender.deliver(order(feeds[0], "N-1"))
+    sender.deliver(order(feeds[2], "N-2"))
+    check(world, sent)
+    assert states(world) == {"aside": 1, "told": 1}
+    assert world.ask("select attempts, reason from outbox where state = 'aside'") == [(3, "answered 500")]
+    assert sum(one.feed == "north-web" for one in receiver.all()) == 3
+
+
+@pytest.mark.parametrize("point", ["worker.after_effect", "worker.after_tell", "worker.after_commit"])
+def test_telling_6_the_worker_is_killed(make_world, sent, make_sender, feeds, receiver, point):
+    world = telling_world(make_world, receiver)
+    world.api()
+    doomed = world.worker("doomed", [f"{point}:kill:2"])
+    sender = make_sender(world)
+    every_verdict(sender, feeds)
+    assert doomed.wait() == -9
+    assert world.reached() == [(doomed.pid, point, "kill")]
+    world.worker("next")
+    check(world, sent)
+    assert states(world) == {"told": 4}
+
+
+def test_telling_12_a_feed_without_a_receiver(make_world, sent, make_sender, feeds, receiver):
+    """It is not set aside at once: another copy, with another file, could send it. After the time of all tries it is."""
+    del receiver.secrets["south-web"]
+    world = telling_world(make_world, receiver, PLATFORM_TELL_ATTEMPTS="2", PLATFORM_TELL_LOOK_MS="200")
+    world.api()
+    world.worker()
+    every_verdict(make_sender(world), feeds)
+    check(world, sent)
+    assert states(world) == {"told": 3, "aside": 1}
+    assert world.ask("select feed, attempts, reason from outbox where state = 'aside'") == [("south-web", 0, "no receiver is named for this feed")]
+    wait_until("it is counted", lambda: any(b"south-web: 1 tellings are set aside" in text for text in world.logs().values()))
+
+
+def test_telling_14_the_table_is_missing(make_world, sent, make_sender, feeds, receiver):
+    world = telling_world(make_world, receiver)
+    world.ask("alter table outbox rename to kept")
+    world.api()
+    worker = world.worker()
+    every_verdict(make_sender(world), feeds)
+    wait_until("the worker says why it takes nothing", lambda: b"tellings cannot be written (42P01)" in worker.log.read_bytes())
+    time.sleep(1)
+    assert worker.alive
+    assert world.ask("select state, attempts from inbox group by state, attempts") == [("waiting", 0)]
+    world.ask("alter table kept rename to outbox")
+    check(world, sent)
+    assert states(world) == {"told": 4}
+
+
+def test_telling_16_killed_between_setting_aside_and_saying_so(make_world, sent, make_sender, feeds, receiver):
+    receiver.answers["north-web"] = "no"
+    world = telling_world(make_world, receiver, PLATFORM_TELL_ATTEMPTS="1")
+    world.api()
+    doomed = world.worker("doomed", ["teller.after_again:kill:1"])
+    make_sender(world).deliver(order(feeds[0], "N-1"))
+    assert doomed.wait() == -9
+    assert world.reached() == [(doomed.pid, "teller.after_again", "kill")]
+    assert states(world) == {"aside": 1}
+    world.worker("next")
+    # The line for it was never written. The count at the start says it.
+    wait_until("the next one counts it", lambda: any(b"north-web: 1 tellings are set aside" in text for text in world.logs().values()))
+    check(world, sent)
+
+
+def test_telling_15_the_database_is_killed_while_a_receiver_says_no(make_world, sent, make_sender, feeds, receiver):
+    receiver.answers["north-web"] = "no"
+    world = telling_world(make_world, receiver)
+    world.api()
+    world.worker()
+    every_verdict(make_sender(world), feeds)
+    wait_until("the receiver was asked", lambda: any(one.feed == "north-web" for one in receiver.all()))
+    world.postgres.kill()
+    receiver.answers["north-web"] = "yes"
+    time.sleep(1)
+    world.postgres.start_again()
+    check(world, sent)
+    assert states(world) == {"told": 4}
 
 
 # GitHub's deliveries, for the page "live". GitHub signs only the body, so these are the attacks that are left: a delivery that
