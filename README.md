@@ -42,7 +42,7 @@ flowchart LR
   sends it again, and the inbox knows it.
 - **The mark and the effect are one transaction.** A crash repeats the work but never the effect.
 - **One statement decides and takes.** Two who want the last piece meet at its row. The second waits, and then sees what is left. A
-  yes to that is a new order, and nothing is held for it.
+  yes to that is a new order, and nothing is held for it. Why it is built so stands in a [note](docs/decisions/0002-stock.md).
 - **A claim ends by itself.** A worker that comes back too late finds that its claim is gone, and changes nothing.
 - **What fails does not block and does not disappear.** It is tried again, each time later, and is then set aside with its
   reason. Trouble with the database does not count against an event: it waits longer each time, for as long as it takes.
@@ -97,7 +97,8 @@ bash .github/scripts/tests.sh
 ## Who made this
 
 Directed and approved by Luis Orozco. Code, tests and texts are written by Claude, an AI agent that proposes its changes under
-an identity of its own. Why the inbox is built as it is stands in a [note](docs/decisions/0001-inbox.md), drafted by Claude and
-confirmed by the owner, and why the stock is in [another](docs/decisions/0002-stock.md).
+an identity of its own. Since the end of December 2026 Claude also approves and merges them from the owner's account, on the
+owner's instruction. Why the inbox is built as it is stands in a [note](docs/decisions/0001-inbox.md), drafted by Claude and
+confirmed by the owner.
 
 The licence is [Apache 2.0](LICENSE). Whoever passes it on keeps [NOTICE](NOTICE).

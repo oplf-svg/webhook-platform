@@ -62,22 +62,25 @@ ROOTS = {
 APACHE = "sha256:c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
 HOME = "https://github.com/oplf-svg"
 PLACES = {*PROGRAMS, "certificates", "licenses"}
+INSIDE = tuple(f"app/{part}/" for part in PROGRAMS)
 # Nothing with which somebody could work in there. The last one has to be found, or nothing was looked at.
 TOOLS = {"sh", "bash", "dash", "ash", "busybox", "apt", "apt-get", "dpkg", "curl", "wget", "perl", "python3", "openssl"}
 # Text in a .NET file is UTF-16. The second word is always there, so it shows that such text is found at all.
 MARKS = {"Platform.Core.dll": ("PLATFORM_FAULT", "order.placed"), "Platform.Data.dll": ("PLATFORM_SQL", "select pg_advisory_xact_lock")}
+# Where mail addresses end. Large only if the whole domain is: "@System.IO" is a name in a .pdb, not an address.
+ENDS = "com|org|net|edu|gov|io|dev|app|ai|me|info|co|eu|uk|ie|es|cat|gal|fr|de|at|ch|it|nl|be|pt|pl|se|no|dk|us|ca|mx|ar|cl|pe|br|local"
 # Whoever pushes an image publishes it: nobody has to agree any more, and it cannot be taken back. So this is the last gate. What
 # is found is never printed, because everybody can read the log. These are forms of private text, not a list of it. GitHub's
 # machines build in /home/runner, and the base has a /home/app.
 PRIVATE = {
-    "the folder of a person": r"/Users/\w|/home/(?!runner/|app\b)\w|[A-Za-z]:\\{1,2}Users\\{1,2}\w",
-    "a mail address": r"@(?:[\w-]{1,63}\.){1,5}(?:com|org|net|io|dev|co|eu|uk|es|fr|mx|local)(?!\w)",
-    "a key": r"-----BEGIN [A-Z ]{0,20}PRIVATE KEY|gh[opsur]_\w{30}|github_pat_\w{20}|(?:AKIA|ASIA)[A-Z0-9]{16}|AccountKey=[\w+/]{20}|AIza[\w-]{30}|sk-ant-[\w-]{20}|whsec_[\w+/]{24}|eyJ[\w-]{16,512}\.eyJ",
-    "a password": r"(?i:password|pwd) {0,3}= {0,3}(?:(?![;\"'{<])[!-~]){3}",
+    "the folder of a person": r"/Users/(?:\w|[^\x00-\x7f])|/home/(?!runner/|app\b)(?:\w|[^\x00-\x7f])|(?i:[a-z]:\\{1,2}users\\{1,2}\w)",
+    "a mail address": rf"@(?:(?:[\w-]{{1,63}}\.){{1,5}}(?:{ENDS})|(?:[A-Z0-9_-]{{1,63}}\.){{1,5}}(?:{ENDS.upper()}))(?!\w)",
+    "a key": r"-----BEGIN [A-Z ]{0,20}PRIVATE KEY|gh[opsur]_\w{30}|github_pat_\w{20}|(?:AKIA|ASIA)[A-Z0-9]{16}|(?:Account|SharedAccess)Key=[\w+/]{20}|[?&]sig=[\w%+/-]{20}|AIza[\w-]{30}|sk-ant-[\w-]{20}|[rs]k_live_\w{16}|npm_\w{30}|xox[abeprs]-[\w-]{10}|whsec_[\w+/]{24}|eyJ[\w-]{16,512}\.eyJ|(?i:aws_secret_access_key)[\"']? {0,3}[=:] {0,3}[\"']?[\w/+]{40}",
+    "a password": r"(?i:password|pwd) {0,3}= {0,3}(?:(?![;\"'{<])[!-~]){3}|(?i:password|pwd) {0,3}= {0,3}[\"'](?:(?![{<$\"'])[!-~]){3}|(?i:\"\w{0,20}(?:password|pwd)\" {0,3}: {0,3}\"[^\"{<])|\w{2,20}://[\w.%-]{0,64}:(?![{<$])[!-.0-?A-~]{1,64}@\w",
     "the number of an account": r"(?<!\w)\d{12}(?!\w)|[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}",
 }
-# What can be looked into. A file of another kind could hold anything.
-READABLE = (".dll", ".pdb", ".json")
+# What can be looked into, and how it begins. A file of another kind could hold anything.
+READABLE = {".dll": b"MZ", ".pdb": b"BSJB", ".json": b"{"}
 BASE_PACKAGES = {"base-files", "ca-certificates", "libc6", "libgcc-s1", "libssl3t64", "libstdc++6"}
 # Not "openssl": the base names that package, but holds only its empty folders and not the program. TOOLS looks for the program.
 TOOL_PACKAGES = {"apt", "bash", "busybox", "coreutils", "curl", "dash", "dpkg", "perl-base", "python3-minimal", "wget"}
@@ -91,6 +94,11 @@ class Refused(Exception):
 def need(right, what):
     if not right:
         raise Refused(what)
+
+
+def looks_private(text):
+    """Whether words could show something private. A name in a layer has no slash in front, so it is tried with one too."""
+    return any(re.search(pattern, one, re.ASCII) for pattern in PRIVATE.values() for one in (text, re.sub(r"(?<![\w./-])(?=[\w.-]+/)", "/", text)))
 
 
 def fingerprint(data):
@@ -145,7 +153,7 @@ class Image:
         images = json.loads(self.read("manifest.json"))
         need(len(images) == 1 and images[0]["RepoTags"] == [TAG], "The file does not hold exactly the one image.")
         data = self.read(images[0]["Config"])
-        self.id = fingerprint(data)
+        self.id, self.text = fingerprint(data), data
         need(images[0]["Config"].rpartition("/")[2].removesuffix(".json") == self.id[7:], "The settings are not the ones that the file names.")
         self.config = json.loads(data)
         self.layers = images[0]["Layers"]
@@ -181,7 +189,7 @@ def check_settings(image, base, commit):
         "ExposedPorts": {"8080/tcp": {}}, "StopSignal": "SIGTERM", "Volumes": None, "Healthcheck": None, "OnBuild": None,
     }
     for name, value in wanted.items():
-        need((config.get(name) or None) == value, f"{name} is {config.get(name)!r} and not {value!r}.")
+        need((config.get(name) or None) == value, f"{name} is not {value!r}.")
     need(settings(config["Env"]) == settings(base["config"]["Env"]) | OURS, "The settings inside are not those of the base and ours.")
     labels = config.get("Labels") or {}
     need(labels.get("org.opencontainers.image.revision") == commit, "The image does not name this commit.")
@@ -193,7 +201,7 @@ def check_files(image, base):
     need(image.config["rootfs"]["diff_ids"][: len(below)] == below, "The image does not stand on the base that the Dockerfile names.")
     # One for each COPY of the Dockerfile, and one for WORKDIR.
     need(1 <= len(image.layers) - len(below) <= 8, "The image has another number of layers than the Dockerfile makes.")
-    files, names = {}, set()
+    files, names, said = {}, set(), []
     for number in range(len(image.layers)):
         layer = image.layer(number)
         for member in layer:
@@ -203,18 +211,27 @@ def check_files(image, base):
                 names.add(path.rpartition("/")[2])
             if number < len(below):
                 continue
+            said += [member.name, member.linkname, member.uname, member.gname, *(f"{key}={value}" for key, value in member.pax_headers.items())]
             need(path == "app" or path.startswith("app/"), f"{path} is outside of /app.")
             need(".." not in path.split("/") and ".wh." not in path, f"{path} changes what is below.")
+            # Docker would write app/api/./x to app/api/x, and this look would take them for two files.
+            need(not {"", "."} & set(path.split("/")), f"{path} is written in another way than its plain name.")
             need(path == "app" or path.split("/")[1] in PLACES and (path.count("/") > 1 or member.isdir()), f"{path} is in a place that nobody knows.")
             need(member.isfile() or member.isdir(), f"{path} is not a plain file.")
             need((member.uid, member.gid) == (0, 0), f"{path} does not belong to root.")
             need(not member.mode & 0o7022, f"{path} could be changed, or runs as somebody else.")
             need(member.mode & (0o555 if member.isdir() else 0o444) == (0o555 if member.isdir() else 0o444), f"{path} cannot be read by everybody.")
             if member.isfile():
+                need(path not in files, f"{path} is there twice.")
                 files[path] = layer.extractfile(member).read()
+        if number >= len(below):
+            # Python ends a layer at a head that it cannot read, without a word. Docker would read on.
+            layer.fileobj.seek(layer.offset)
+            while part := layer.fileobj.read(1 << 20):
+                need(not part.strip(b"\0"), f"Layer {number} goes on behind what can be read.")
     need("dotnet" in names, "dotnet was not found, so the layers were not really looked into.")
     need(not names & TOOLS, f"There are tools inside: {sorted(names & TOOLS)}.")
-    return files
+    return files, "\n".join(said).encode()
 
 
 def check_certificates(files):
@@ -273,14 +290,31 @@ def texts(data):
         yield from texts(inside)
 
 
+def from_packages(deps):
+    """The DLLs that deps.json names as a package's, each where it lies in the program's folder. A package need not be called like
+    its DLL, and need not bring one."""
+    found = set()
+    for target in deps.get("targets", {}).values():
+        for key, library in target.items():
+            if deps["libraries"][key]["type"] == "package":
+                found |= {asset.rpartition("/")[2] for asset in library.get("runtime", {})}
+                found |= {f"{how['locale']}/{asset.rpartition('/')[2]}" for asset, how in library.get("resources", {}).items()}
+                found |= set(library.get("runtimeTargets", {}))
+    return found
+
+
 def check_private(things, locks):
     # What a package of somebody else brings is public already, whatever is in it, and the lock file holds its fingerprint.
     theirs = {place for part, packages in locks.items() for package, _ in packages for place in (f"app/{part}/{package}.dll", f"app/licenses/{package.lower()}.txt")}
     for name, data in things.items():
         if name in theirs:
             continue
-        need(not name.startswith(tuple(f"app/{part}/" for part in PROGRAMS)) or name.endswith(READABLE), f"{name} is of a kind that nobody looks into.")
+        need(not name.startswith(INSIDE) or any(name.endswith(end) and data.startswith(begin) for end, begin in READABLE.items()), f"{name} is of a kind that nobody looks into.")
         forms = list(texts(data))
+        if name.endswith(".json"):
+            # In JSON a letter can be written as its number.
+            with contextlib.suppress(ValueError):
+                forms.append(json.dumps(json.loads(data), ensure_ascii=False))
         for what, pattern in PRIVATE.items():
             need(not any(re.search(pattern, text, re.ASCII) for text in forms), f"{name} holds {what}.")
 
@@ -299,7 +333,8 @@ def check_programs(files, locks, commit):
         need(not any(f"app/{part}/{dll}" in files for dll in WITHOUT.get(part, ())), f"{part} holds what it must not need.")
         deps = json.loads(files[f"app/{part}/{name}.deps.json"])
         inside = {tuple(key.split("/")): value["sha512"] for key, value in deps["libraries"].items() if value["type"] != "project"}
-        need(inside == locks[part], f"The packages of {part} are not the locked ones: {sorted(inside)}.")
+        # Only what the lock file says is printed: the rest is the image's word.
+        need(inside == locks[part], f"The packages of {part} are not the locked ones: {len(set(inside.items()) - set(locks[part].items()))} other, and of the locked ones {sorted(set(locks[part]) - set(inside))} are missing.")
         if part in ONLY:
             other = sorted(path for path in files if path.startswith(f"app/{part}/") and path.removeprefix(f"app/{part}/") not in ONLY[part])
             need(not other, f"{part} holds files that it must not: {other}.")
@@ -313,6 +348,12 @@ def check_programs(files, locks, commit):
             data = files.get(f"app/{part}/{dll}", b"")
             need(always.encode("utf-16-le") in data, f"{dll} of {part} was not really looked into.")
             need(mark.encode("utf-16-le") not in data, f"{dll} of {part} is of the test build.")
+        # Every other DLL is ours too, unless a package brings it.
+        theirs = from_packages(deps)
+        for path, data in files.items():
+            if path.startswith(f"app/{part}/") and path.endswith(".dll"):
+                inside = path.removeprefix(f"app/{part}/")
+                need(f"+{commit}".encode() in data or inside in theirs and not inside.startswith("Platform."), f"{path} was not made from this commit.")
 
 
 def locked(root=ROOT):
@@ -335,10 +376,10 @@ def check_contents(contents, locks):
     packages = [ref["referenceLocator"] for one in contents["packages"] for ref in one.get("externalRefs", []) if ref["referenceType"] == "purl"]
     debs = {found.group(1) for one in packages if (found := re.match(r"pkg:deb/ubuntu/([^@]+)@", one.replace("%2B", "+").replace("%2b", "+")))}
     nugets = {found.groups() for one in packages if (found := re.match(r"pkg:nuget/([^@]+)@([^?]+)", one))}
-    need(BASE_PACKAGES <= debs, f"The list does not name what the base holds: {sorted(BASE_PACKAGES - debs)}. It names {sorted(debs)}.")
+    need(BASE_PACKAGES <= debs, f"The list does not name what the base holds: {sorted(BASE_PACKAGES - debs)}. It names {len(debs)} of Ubuntu.")
     need(not debs & TOOL_PACKAGES, f"The list names tools: {sorted(debs & TOOL_PACKAGES)}.")
     missing = {package for packages in locks.values() for package in packages} - nugets
-    need(not missing, f"The list does not name {sorted(missing)}. It names {len(nugets)} of .NET, the first are {sorted(nugets)[:40]}.")
+    need(not missing, f"The list does not name {sorted(missing)}. It names {len(nugets)} of .NET.")
     return len(debs), len(nugets)
 
 
@@ -377,12 +418,14 @@ def check_same(path, again):
 def look(path, commit, base, locks):
     with contextlib.closing(Image(path)) as image:
         check_settings(image, base, commit)
-        files = check_files(image, base)
+        files, said = check_files(image, base)
         check_certificates(files)
         check_roots(image, base)
         check_licences(files, image.config["config"].get("Labels") or {}, locks)
         check_programs(files, locks, commit)
-        check_private({"The text of the settings": json.dumps(image.config).encode(), "The name of a file": "\n".join(files).encode()} | files, locks)
+        # The settings as they stand there, and as they are read: a word can be written in two ways.
+        text = image.text + b"\n" + json.dumps(image.config, ensure_ascii=False).encode()
+        check_private({"The text of the settings": text, "The name of a file": said} | files, locks)
         return image, files
 
 
@@ -399,9 +442,17 @@ def main(arguments):
             print(__doc__, file=sys.stderr)
             return 2
         base = base_config((ROOT / "Dockerfile").read_text(encoding="utf-8"))
-        image, files = look(arguments[0], arguments[1], base, locked())
+        locks = locked()
+        try:
+            image, files = look(arguments[0], arguments[1], base, locks)
+        except Refused:
+            raise
+        except Exception as problem:
+            # What it would say could come from the image.
+            raise Refused(f"something could not be read ({type(problem).__name__}).") from None
     except Refused as problem:
-        print(f"Refused: {problem}", file=sys.stderr)
+        # It can name a file or a package, and everybody can read the log.
+        print(f"Refused: {'something that looks private, so it is not said here.' if looks_private(str(problem)) else problem}", file=sys.stderr)
         return 1
     print(f"tar={hashlib.sha256(image.path.read_bytes()).hexdigest()}")
     print(f"config={image.id}")
