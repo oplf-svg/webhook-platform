@@ -3,6 +3,10 @@
 # The classes are run first. If only assertions of their tests fail, the mistake counts as noticed and no other test is run, so
 # a test there that fails by chance would count too. In every other case the whole suite is run and decides. The seconds only
 # share the mistakes among the jobs. A new mistake needs no line here.
+answer.any_text OrderTests
+answer.not_looked_up StockTests 105s
+answer.not_read OrderTests StockTests 129s
+answer.wrong_is_none OrderTests
 aws.a_line_for_each GoogleTests LambdaTests
 aws.another_copy_s_name LambdaTests
 aws.any_front_door LambdaTests
@@ -39,7 +43,9 @@ claim.takes_from_others InboxTests WorkerTests
 claim.too_early InboxTests
 claim.waits InboxTests
 effect.a_net_for_each_event WorkerTests
+effect.changes_the_answered StockTests
 effect.forgets_the_sum WorkerTests 79s
+effect.forgets_what_it_answers StockTests 113s
 effect.no_safety_net WorkerTests
 effect.one_net_for_all_channels WorkerTests
 effect.one_net_for_all_shops WorkerTests
@@ -178,8 +184,26 @@ receive.yes_before_it_is_stored ApiTests GitHubFeedTests OneProcessDatabaseTests
 receive.yes_without_a_database ApiTests 94s
 receiver.asks_again GoogleTests
 refuse.a_line_for_each RefusalsTests
+refuse.ends_the_answered StockTests
 refuse.forgets_the_rest RefusalsTests
+refuse.forgets_what_it_answers StockTests 93s
 refuse.in_silence RefusalsTests
+refuse.in_the_total StockTests 92s
+refuse.keeps_nothing StockTests 104s
+refuse.says_accepted StockTests 106s
+reserve.a_part StockTests 104s
+reserve.any_shop StockTests 120s
+reserve.keeps_what_it_offers StockTests 114s
+reserve.lets_go StockTests
+reserve.never_the_last StockTests 107s
+reserve.offers_nothing StockTests
+reserve.offers_one_too_few StockTests 112s
+reserve.offers_to_the_accepted OneProcessDatabaseTests StockTests WorkerTests
+reserve.offers_what_it_read StockTests
+reserve.offers_what_was_wanted StockTests
+reserve.only_the_check StockTests
+reserve.reads_first StockTests
+reserve.unknown_is_sold_out StockTests 98s
 roles.adds_to_the_stock RolesTests
 roles.administrator_in_the_database RolesTests
 roles.app_may_not_look_in RolesDatabaseTests
@@ -224,8 +248,15 @@ signature.only_the_start SignatureTests
 signature.ordinary_comparison FixedTimeTests
 stock.any_offer StockTableTests
 stock.any_verdict StockTableTests
+stock.given_back_twice StockTests
+stock.holding_is_a_mistake StockTests WorkerTests
 stock.no_last_defence StockTableTests
 stock.offer_for_anybody StockTableTests
+stock.refused_is_set_aside StockTests 124s
+stock.refused_is_tried_again StockTests 106s
+stock.taken_apart StockTests WorkerTests
+stock.unknown_is_sold_out StockTests 94s
+stock.unknown_is_tried_again StockTests
 store.always_new ApiTests GitHubFeedTests InboxTests OneProcessDatabaseTests 69s
 store.does_not_count GitHubFeedTests InboxTests 81s
 store.does_nothing_twice InboxTests
@@ -233,6 +264,7 @@ store.forgets_the_other ApiTests InboxTests 71s
 store.keeps_one_other InboxTests 80s
 store.last_body_wins ApiTests InboxTests 98s
 store.looks_first InboxTests
+store.moves_the_moment InboxTests 96s
 store.one_id_for_all InboxTests
 store.same_is_same ApiTests InboxTests 69s
 store.starts_over InboxTests
@@ -246,6 +278,12 @@ token.any_text SignInTests
 token.follows_redirects SignInTests
 token.no_trouble SignInTests
 token.repeats_the_answer SignInTests
+was_offered.always StockTests 91s
+was_offered.any_channel StockTests
+was_offered.any_item StockTests
+was_offered.any_shop StockTests
+was_offered.any_verdict StockTests
+was_offered.once StockTests
 work.a_late_try_says_away WorkerAwayTests
 work.asks_as_often_while_away WorkerAwayTests
 work.away_asks_more_than_idle WorkerAwayTests

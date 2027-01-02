@@ -457,16 +457,22 @@ def test_stock_1_many_want_the_last_piece(make_world, sent, make_sender, feeds, 
 
 
 def test_stock_2_nobody_gets_a_part(make_world, sent, make_sender, feeds):
-    world = make_world(stock={("north", "FEW"): 7}, PLATFORM_LOOPS="8")
+    world = make_world(stock={("north", "FEW"): 7, ("north", "PAIRS"): 7}, PLATFORM_LOOPS="8")
     world.api()
     sender = make_sender(world)
     for number in range(30):
         sender.deliver(order(feeds[number % 2], f"N-{number}", sku="FEW", quantity=number % 3 + 1))
+    # Orders of 1 to 3 can fill seven exactly, and then a program that sells a part does what the right one does. Pairs cannot.
+    for number in range(30, 38):
+        sender.deliver(order(feeds[number % 2], f"N-{number}", sku="PAIRS", quantity=2))
     world.worker("worker-a")
     world.worker("worker-b")
     check(world, sent)
     # Ten of them want one piece, so all seven are sold.
-    assert world.one("select sum(quantity) from orders where verdict = 'accepted'") == 7
+    assert world.one("select sum(quantity) from orders where sku = 'FEW' and verdict = 'accepted'") == 7
+    # In whatever order they are worked on: three pairs, and one piece that nobody gets, because everybody wants two.
+    assert verdicts(world, "PAIRS") == {"accepted": 3, "not_enough": 5}
+    assert world.one("select pieces from stock where shop = 'north' and sku = 'PAIRS'") == 1
 
 
 def test_stock_3_sent_again_after_it_has_run_out(make_world, sent, make_sender, feeds):
