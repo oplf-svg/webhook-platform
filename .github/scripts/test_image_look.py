@@ -71,6 +71,25 @@ def layer(*members):
     return buffer.getvalue()
 
 
+def behind(data, more):
+    """The same layer with more where Python stops reading it."""
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+        tar.getmembers()
+        end = tar.offset
+    return data[:end] + more + b"\0" * 1024
+
+
+def unreadable(name, data):
+    """A head that Python cannot read and Docker can: a number that begins with a byte it does not know."""
+    one = tarfile.TarInfo(name)
+    one.size = len(data)
+    head = bytearray(one.tobuf(tarfile.USTAR_FORMAT))
+    head[329:337] = b"\x81" + b"\0" * 7
+    head[148:156] = b" " * 8
+    head[148:156] = b"%06o\0 " % sum(head)
+    return bytes(head) + data + b"\0" * (-len(data) % 512)
+
+
 def program(name, core=("order.placed",), data=("select pg_advisory_xact_lock",), packages=None, frameworks=("Microsoft.NETCore.App", "Microsoft.AspNetCore.App"), version="10.0.0", stamp=STAMP, database=True):
     libraries = {f"{name}/1.0.0": {"type": "project", "sha512": ""}}
     libraries |= {f"{package}/{number}": {"type": "package", "sha512": value} for (package, number), value in ({("Npgsql", "10.0.3"): HASH} if packages is None else packages).items()}
@@ -92,6 +111,8 @@ def fresh(part, **how):
     if part == "google":
         how = {"packages": {}, "database": False} | how
     files = program(look.PROGRAMS[part], **how)
+    if part == "api":
+        files[f"{look.PROGRAMS[part]}.staticwebassets.endpoints.json"] = b'{"Version":1}'
     if part == "healer":
         files = {name.replace("Platform.Core.", "Platform.Healer."): data for name, data in files.items()}
     return files
@@ -407,11 +428,11 @@ class Looked(unittest.TestCase):
         made.append(layer(("app/", None), ("app/licenses/", None), *((f"app/licenses/{name}", data) for name, data in self.licences.items())))
         return made + self.more
 
-    def write(self, change=None, rename=None, spoil=None):
+    def write(self, change=None, rename=None, spoil=None, settings=lambda data: data):
         layers = self.below + self.own()
         config = copy.deepcopy(self.config)
         config["rootfs"] = {"type": "layers", "diff_ids": [fingerprint(one) for one in layers]}
-        data = json.dumps(config).encode()
+        data = settings(json.dumps(config).encode())
         names = [f"blobs/sha256/{fingerprint(one)[7:]}" for one in layers]
         images = [{"Config": f"blobs/sha256/{fingerprint(data)[7:]}", "RepoTags": [look.TAG], "Layers": names}]
         if change:
@@ -437,8 +458,8 @@ class Looked(unittest.TestCase):
 
     def test_a_right_image_passes(self):
         image, files = self.look()
-        # 9 files of each program of PostgreSQL's, 8 of the receiver for AWS, the certificate, LICENSE, NOTICE and three licences.
-        self.assertEqual(len(files), 46)
+        # 10 files of the API, 9 of the worker, 8 of the receiver for AWS, the certificate, LICENSE, NOTICE and three licences.
+        self.assertEqual(len(files), 47)
         self.assertRegex(image.id, "^sha256:[0-9a-f]{64}$")
 
     def test_the_roots_of_azure_s_database_come_with_the_base(self):
@@ -575,6 +596,12 @@ class Looked(unittest.TestCase):
                 self.refused(name)
                 self.config = right
 
+    def test_a_setting_that_is_refused_is_not_printed(self):
+        self.config["config"]["User"] = "somebody"
+        with self.assertRaises(look.Refused) as caught:
+            self.look()
+        self.assertEqual(str(caught.exception), "User is not '1654:1654'.")
+
     def test_environment(self):
         for change in (lambda env: env.append("PLATFORM_DATABASE=Password=x"), lambda env: env.remove("DOTNET_EnableDiagnostics=0"), lambda env: env.__setitem__(0, "PATH=/app"), lambda env: env.append("DOTNET_STARTUP_HOOKS=/app/x.dll")):
             with self.subTest():
@@ -625,12 +652,52 @@ class Looked(unittest.TestCase):
             (("app/worker/sh", b"x"), "tools inside"), (("app/worker/busybox", b"x"), "tools inside"),
             (("app/worker/Platform.Worker", b"\x7fELFx"), "one kind of machine"), (("app/worker/run", b"#!/bin/sh"), "one kind of machine"),
             (("app/other/x.dll", b"x"), "that nobody knows"), (("app/appsettings.json", b"{}"), "that nobody knows"), (("app/api", b"x"), "that nobody knows"), (("app/other/", None), "that nobody knows"),
+            (("app/worker/./x", b"x"), "written in another way"), (("app/worker//x", b"x"), "written in another way"), (("app/worker/x/.", None), "written in another way"),
         ]
         plain = self.own
         for member, words in mistakes:
             with self.subTest(member[0], words=words):
                 self.own = lambda member=member: [*plain()[:2], layer(*((f"app/worker/{name}", data) for name, data in self.programs["worker"].items()), member), *plain()[3:]]
                 self.refused(words)
+        self.own = plain
+
+    def test_a_file_that_is_there_twice(self):
+        plain = self.own
+        first = ("app/api/Platform.Api.dll", text("somebody@example.com"))
+        for where in (1, 2):
+            with self.subTest(where):
+                made = plain()
+                again = layer(first, *((f"app/api/{name}", data) for name, data in self.programs["api"].items())) if where == 1 else layer(*((f"app/worker/{name}", data) for name, data in self.programs["worker"].items()), first)
+                self.own = lambda: [*made[:where], again, *made[where + 1:]]
+                self.refused("app/api/Platform.Api.dll is there twice")
+        self.own = plain
+        # Docker writes both to the same place, and the second one counts: here the test build.
+        for other in ("./Platform.Core.dll", "/Platform.Core.dll"):
+            with self.subTest(other):
+                self.programs["api"][other] = text("order.placed", "PLATFORM_FAULT") + STAMP
+                self.refused(f"app/api/{other} is written in another way")
+                self.programs["api"] = fresh("api")
+
+    def test_a_layer_that_goes_on_behind_what_can_be_read(self):
+        plain = self.own
+        for more in (unreadable("app/api/notes.txt", b"somebody@example.com"), unreadable("app/api/x", b"") + layer(("usr/bin/sh", b"\x7fELF")), b"\0" * 1024 + layer(("usr/bin/sh", b"x")), b"x"):
+            with self.subTest(more[:20]):
+                made = plain()
+                self.own = lambda: [made[0], behind(made[1], more), *made[2:]]
+                self.refused("Layer 3 goes on behind what can be read")
+        self.own = plain
+        # As Go's tar writes it: two empty blocks at the end, and nothing more.
+        made = plain()
+        self.own = lambda: [made[0], behind(made[1], b""), *made[2:]]
+        self.look()
+        self.own = plain
+
+    def test_private_in_what_a_layer_says(self):
+        plain = self.own
+        for member in (("app/worker/somebody@example.com/", None), ("app/worker/x/", None, {"uname": "somebody@example.com"}), ("app/worker/x/", None, {"gname": "somebody@example.com"}), ("app/worker/x/", None, {"pax_headers": {"comment": "somebody@example.com"}}), ("app/worker/x/", None, {"pax_headers": {"somebody@example.com": "x"}})):
+            with self.subTest(member):
+                self.own = lambda member=member: [*plain()[:2], layer(*((f"app/worker/{name}", data) for name, data in self.programs["worker"].items()), member), *plain()[3:]]
+                self.refused("The name of a file holds a mail address")
         self.own = plain
 
     def test_a_tool_in_the_base(self):
@@ -744,11 +811,24 @@ class Looked(unittest.TestCase):
                         self.refused(f"{dll} of {part} was not made from this commit")
                         self.programs[part] = fresh(part)
 
+    def test_one_more_program_of_another_commit(self):
+        more = ("Platform.Other.dll", "Platform.Receiving.dll", "more/Platform.Other.dll", "npgsql.dll", "Npgsql.Other.dll", "es/Platform.Other.resources.dll")
+        # The receiver for Google has a list of its files, and this one is on it.
+        for part, names in (("api", more), ("worker", more), ("lambda", more), ("google", ("Platform.Receiving.dll",))):
+            for name in names:
+                for stamp in (b"1.0.0+" + b"b" * 40, b"", COMMIT.encode()):
+                    with self.subTest(part=part, name=name, stamp=stamp):
+                        self.programs[part][name] = text("x") + stamp
+                        self.refused(f"app/{part}/{name} was not made from this commit")
+                        self.programs[part][name] = text("x") + STAMP
+                        self.look()
+                        self.programs[part] = fresh(part)
+
     def test_what_is_packed_and_cannot_be_read(self):
         source = b"[assembly: Version(" + STAMP + b")]"
         size, pack = len(source), packed(source)[4:]
         wrong = {
-            "another commit": symbols(b"1.0.0+" + b"b" * 40), "no commit": symbols(b""), "not packed": b"BSJB" + source, "nothing": b"",
+            "another commit": symbols(b"1.0.0+" + b"b" * 40), "no commit": symbols(b""), "only the number": symbols(COMMIT.encode()), "before the plus": symbols(COMMIT.encode() + b"+"), "not packed": b"BSJB" + source, "nothing": b"",
             "cut off": b"BSJB" + packed(source)[:-20], "packed in another way": b"BSJB" + size.to_bytes(4, "little") + zlib.compress(source),
             "a length too much": b"BSJB" + (size + 1).to_bytes(4, "little") + pack, "a length too little": b"BSJB" + (size - 1).to_bytes(4, "little") + pack,
         }
@@ -764,10 +844,11 @@ class Looked(unittest.TestCase):
 
     def test_private(self):
         mistakes = {
-            "the folder of a person": (f"/Users/{PERSON}/code", f"/home/{PERSON}/code", "/home/runner2/x", "/home/application/x", f"C:\\Users\\{PERSON}", f"C:\\\\Users\\\\{PERSON}"),
-            "a mail address": ("somebody@example.com", "<some.body+x@mail.Example.co>", "x" * 99 + "@example.com", "'some body'@example.com", "a@b-c.com-d", *(f"a@b.{end}" for end in "com org net io dev co eu uk es fr mx local".split())),
-            "a key": ("-----BEGIN PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----", *(f"gh{kind}_" + "a1B" * 12 for kind in "opsur"), "github_pat_" + "a1B" * 8, "AKIA" + "A1" * 8, "ASIA" + "A1" * 8, "AccountKey=" + "aB1/" * 5, "AIza" + "a1B" * 10, "sk-ant-" + "a1B-" * 5, "whsec_" + "aB1/" * 8, "eyJ" + "a" * 20 + ".eyJ" + "b" * 20),
-            "a password": ("Password=hunter2", "password = hunter2", "Pwd=abc"),
+            "the folder of a person": (f"/Users/{PERSON}/code", f"/home/{PERSON}/code", "/home/runner2/x", "/home/application/x", f"/home/ñ{PERSON}", f"/Users/Ñ{PERSON}", f"C:\\Users\\{PERSON}", f"C:\\\\Users\\\\{PERSON}", f"c:\\users\\{PERSON}", f"d:\\\\Users\\\\{PERSON}"),
+            "a mail address": ("somebody@example.com", "<some.body+x@mail.Example.co>", "x" * 99 + "@example.com", "'some body'@example.com", "a@b-c.com-d", "A.PERSON@EXAMPLE.COM", "a@b.c.d.e.f.com", *(f"a@b.{end}" for end in "com org net edu gov io dev app ai me info co eu uk ie es cat gal fr de at ch it nl be pt pl se no dk us ca mx ar cl pe br local".split()), "a@B.DE", "A@B-2.C_D.IO"),
+            "a key": ("-----BEGIN PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----", *(f"gh{kind}_" + "a1B" * 12 for kind in "opsur"), "github_pat_" + "a1B" * 8, "AKIA" + "A1" * 8, "ASIA" + "A1" * 8, "AccountKey=" + "aB1/" * 5, "SharedAccessKey=" + "aB1/" * 5, "?sv=1&sig=" + "aB1%2F" * 4, "?sig=" + "aB1/" * 5, "sk_live_" + "a1" * 8, "rk_live_" + "a1" * 8, "npm_" + "a1B" * 10, "xoxb-" + "1" * 10, "AIza" + "a1B" * 10, "sk-ant-" + "a1B-" * 5, "whsec_" + "aB1/" * 8, "eyJ" + "a" * 20 + ".eyJ" + "b" * 20, "AWS_SECRET_ACCESS_KEY=" + "aB1/" * 10, '"aws_secret_access_key": "' + "aB1+" * 10),
+            "a password": ("Password=hunter2", "password = hunter2", "Pwd=abc", "PASSWORD   =   abc", '"Password": "x"', "\"pwd\":\"x\"", '"password"   :   "x"', "postgres://user:pw@db", "https://a.b%20c:xyz@host", "amqp://u:p?:+=~@h", "amqp://u:p@h",
+                           "Host=db;Password='hunter2'", 'Host=db;Password="hunter2"', "Pwd = 'abc'", "redis://:hunter2@cache:6379", '"DbPassword": "x"', '"db_pwd":"x"'),
             "the number of an account": ("arn:aws:iam::123456789012:role/x", "/subscriptions/0f8fad5b-d9cb-469f-a165-70867728950e/x", "x0F8FAD5B-D9CB-469F-A165-70867728950Ex"),
         }
         self.assertEqual(set(mistakes), set(look.PRIVATE))
@@ -782,6 +863,12 @@ class Looked(unittest.TestCase):
                             self.programs["api"][name] = right.get(name, b"") + form
                             self.refused(f"app/api/{name} holds {what}")
                             self.programs["api"] = right
+
+    def test_private_in_json_that_writes_a_letter_as_its_number(self):
+        for body, what in ((b'{"x": "somebody\\u0040example.com"}', "a mail address"), (b'{"x": "\\/Users\\/' + PERSON.encode() + b'\\/x"}', "the folder of a person")):
+            with self.subTest(body):
+                self.programs["api"]["Platform.Api.staticwebassets.endpoints.json"] = body
+                self.refused(f"app/api/Platform.Api.staticwebassets.endpoints.json holds {what}")
 
     def test_private_in_a_long_text_that_is_packed(self):
         self.programs["api"]["Platform.Data.pdb"] = symbols(more=packed(b" " * 70_000 + b"somebody@example.com"))
@@ -804,6 +891,10 @@ class Looked(unittest.TestCase):
         self.config["history"] = []
         self.config["config"]["Labels"]["org.opencontainers.image.vendor"] = "somebody@example.com"
         self.refused("The text of the settings holds a mail address")
+        del self.config["config"]["Labels"]["org.opencontainers.image.vendor"]
+        # A key that is there twice, of which only the last counts, and a letter that is written as its number.
+        self.refused("The text of the settings holds a mail address", settings=lambda data: data.replace(b'{"os"', b'{"os": "somebody@example.com", "os"', 1))
+        self.refused("The text of the settings holds a mail address", settings=lambda data: data.replace(b'{"os"', b'{"x": "somebody\\u0040example.com", "os"', 1))
 
     def test_private_in_a_package_of_somebody_else(self):
         # Not refused: it is public already.
@@ -816,9 +907,46 @@ class Looked(unittest.TestCase):
         for part, name in (("api", "Other.dll"), ("worker", "npgsql.dll"), ("api", "Npgsql.pdb"), ("worker", "Npgsql.Other.dll"), ("worker", "more/Npgsql.dll")):
             with self.subTest(part=part, name=name):
                 right = dict(self.programs[part])
-                self.programs[part][name] = symbols(more=b"somebody@example.com")
+                self.programs[part][name] = (text() + STAMP if name.endswith(".dll") else symbols()) + b"somebody@example.com"
                 self.refused(f"app/{part}/{name} holds a mail address")
                 self.programs[part] = right
+
+    def deps(self, part, change):
+        file = f"{look.PROGRAMS[part]}.deps.json"
+        deps = json.loads(self.programs[part][file])
+        change(deps, next(iter(deps["targets"].values())))
+        self.programs[part][file] = json.dumps(deps).encode()
+
+    def test_a_package_that_the_lock_file_alone_has_moved_on(self):
+        # Another version, other bytes, a DLL that is not called like its package, one in a folder of a language, one for one
+        # kind of machine, and a package that brings none: the lock file and what the build makes of it, and no line anywhere else.
+        new = "sha512-" + "y" * 86 + "=="
+        self.locks = {**LOCKS, "api": {("Npgsql", "10.0.4"): new, ("Nothing.Inside", "1.0.0"): new}}
+        self.programs["api"] = fresh("api", packages=self.locks["api"])
+        del self.programs["api"]["Nothing.Inside.dll"]
+
+        def change(deps, target):
+            target["Nothing.Inside/1.0.0"] = {}
+            target["Npgsql/10.0.4"] = {"runtime": {"lib/net10.0/Npgsql.dll": {}, "lib/net10.0/Other.Name.dll": {}},
+                                       "resources": {"lib/net10.0/de/Npgsql.resources.dll": {"locale": "de"}},
+                                       "runtimeTargets": {"runtimes/win/lib/net10.0/Npgsql.Windows.dll": {}}}
+
+        self.deps("api", change)
+        for name in ("Npgsql.dll", "Other.Name.dll", "de/Npgsql.resources.dll", "runtimes/win/lib/net10.0/Npgsql.Windows.dll"):
+            self.programs["api"][name] = text("new")
+        self.licences["nothing.inside.txt"] = b"Nothing " * 50
+        self.look()
+
+    def test_what_a_program_says_is_a_package_s(self):
+        # Ours stays ours, whatever deps.json says of it.
+        self.deps("api", lambda deps, target: target["Npgsql/10.0.3"]["runtime"].update({"lib/net10.0/Platform.Other.dll": {}}))
+        self.programs["api"]["Platform.Other.dll"] = text("x")
+        self.refused("app/api/Platform.Other.dll was not made from this commit")
+        self.programs["api"] = fresh("api")
+        # And only what a package names is a package's, not what a project of ours names.
+        self.deps("api", lambda deps, target: target["Platform.Api/1.0.0"]["runtime"].update({"Other.dll": {}}))
+        self.programs["api"]["Other.dll"] = text("x")
+        self.refused("app/api/Other.dll was not made from this commit")
 
     def test_a_kind_that_nobody_looks_into(self):
         for part in look.PROGRAMS:
@@ -828,6 +956,15 @@ class Looked(unittest.TestCase):
                     self.programs[part][name] = b"x"
                     # A part with a list of its files refuses any other file before its kind is looked at.
                     self.refused(f"{part} holds files that it must not" if part in look.ONLY else f"app/{part}/{name} is of a kind that nobody looks into")
+                    self.programs[part] = right
+            if part in look.ONLY:
+                continue
+            # Also by how it begins, not only by its name.
+            for name, data in (("x.dll", b"PK" + STAMP), ("x.pdb", b"MZ" + symbols()), ("x.json", b"\x1f\x8b"), ("x.json", b""), ("x.json", b" {}"), ("x.dll.br", b"MZ"), ("x.json.gz", b"{")):
+                with self.subTest(part=part, name=name, data=data):
+                    right = dict(self.programs[part])
+                    self.programs[part][name] = data
+                    self.refused(f"app/{part}/{name} is of a kind that nobody looks into")
                     self.programs[part] = right
 
     def test_what_was_found_is_not_printed(self):
@@ -842,12 +979,17 @@ class Looked(unittest.TestCase):
 
     def test_what_is_not_private(self):
         for word in ("/home/runner/work/webhook-platform/webhook-platform/src/Platform.Api/obj/Platform.Api.pdb", "COPY /rootfs/home/app /home/app", "https://raw.githubusercontent.com/oplf-svg/webhook-platform/" + COMMIT + "/*",
-                     "@GSystem.Net.Primitives.dll", "x@System.Net", "x@system.network", "Password", "Password=", "password=;Host=x", "Password={secret}", "Password='x'", "pwd=\"x\"", "Password=<x>", "whsec_", COMMIT.replace("a", "1"), "sha256:" + "1" * 64, "20261125004917", "12345678901", "a1234-b1234", "org.opencontainers.image.source"):
+                     "@GSystem.Net.Primitives.dll", "@System.IO.Compression.dll", "@System.IO", "@Microsoft.AI.dll", "x@System.Net", "x@system.network", "Password", "Password=", "password=;Host=x", "Password={secret}", "Password='x'", "pwd=\"x\"", "Password=<x>", "Password='{0}'", 'Password="{password}"', "redis://:{password}@cache", '"DbPassword": ""', '"DbPassword": "{x}"', "aws_secret_access_key=short", '"Password": ""', '"password": "{secret}"', "postgres://db:5432/x", "https://example.com:8080/x@y", "http://{host}:{port}@x", "http://a:{port}@x", "x@y.id", "@this.Is.It(", "users:\\x", "?sig=short", "AccountKey=short", "npm_x", "xoxb-1", "AKIA" + "A1" * 7 + "A", "whsec_", COMMIT.replace("a", "1"), "sha256:" + "1" * 64, "20261125004917", "12345678901", "a1234-b1234", "org.opencontainers.image.source"):
             with self.subTest(word):
                 right = dict(self.programs["api"])
                 self.programs["api"]["Platform.Data.pdb"] = symbols(more=word.encode() + b"\0\0\0" + word.encode("utf-16-le") + b"\0\0\0" + packed(word.encode()))
                 self.look()
                 self.programs["api"] = right
+
+    def test_a_name_in_a_pdb_behind_a_byte_that_is_an_at(self):
+        # As in our .pdb files: the byte before a name of the references can be any byte, also "@".
+        self.programs["api"]["Platform.Data.pdb"] = symbols(more=b"\x00\x00\x01\x40System.IO.Compression.dll\x00\x01\x00\x40System.IO.Pipelines.dll\x00")
+        self.look()
 
     # What it says
 
@@ -872,6 +1014,34 @@ class Looked(unittest.TestCase):
         self.programs["api"]["Platform.Data.pdb"] = symbols(more=b"somebody@example.com")
         self.write()
         self.assertEqual(self.main(), (1, "", ["Refused: app/api/Platform.Data.pdb holds a mail address."]))
+
+    def test_a_refusal_that_would_show_it(self):
+        # Refused for another reason, and the name of the file would stand in the log.
+        # Docker writes a name without a slash in front.
+        for name in ("etc/somebody@example.com", f"Users/{PERSON}/x", f"/Users/{PERSON}/x", f"home/{PERSON}/.ssh/id_rsa", f"app/licenses/home/{PERSON}/x", f"app/certificates/home/{PERSON}/x"):
+            with self.subTest(name):
+                self.more = []
+                plain = self.own
+                self.own = lambda name=name: [*plain()[:-1], layer((name, b"x"))]
+                self.write()
+                self.own = plain
+                self.assertEqual(self.main(), (1, "", ["Refused: something that looks private, so it is not said here."]))
+
+    def test_a_name_without_a_slash_in_front(self):
+        for words in (f"Users/{PERSON}/x is outside of /app.", f"The licences are not those of what is inside: ['home/{PERSON}/x'].", f"etc/{PERSON}@example.com"):
+            self.assertTrue(look.looks_private(words), words)
+        self.assertFalse(look.looks_private("app/api/Platform.Api.dll was not made from this commit."))
+
+    def test_what_a_program_says_of_its_packages_is_not_printed(self):
+        libraries = {"Platform.Api/1.0.0": {"type": "project", "sha512": ""}, "Npgsql/10.0.3": {"type": "package", "sha512": HASH}, f"{PERSON} at 1 High Street/1.0.0": {"type": "package", "sha512": "x"}}
+        self.programs["api"]["Platform.Api.deps.json"] = json.dumps({"libraries": libraries}).encode()
+        self.write()
+        self.assertEqual(self.main(), (1, "", ["Refused: The packages of api are not the locked ones: 1 other, and of the locked ones [] are missing."]))
+
+    def test_what_cannot_be_read_says_nothing_of_it(self):
+        # The file names settings that are not in it, under a name that would show something.
+        self.write(change=lambda images: images[0].__setitem__("Config", f"blobs/{PERSON}@example.com"), rename="blobs/other")
+        self.assertEqual(self.main(), (1, "", ["Refused: something could not be read (KeyError)."]))
 
 
 class Base(unittest.TestCase):

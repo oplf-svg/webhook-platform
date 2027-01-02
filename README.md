@@ -93,7 +93,8 @@ bash .github/scripts/tests.sh
 ## Who made this
 
 Directed and approved by Luis Orozco. Code, tests and texts are written by Claude, an AI agent that proposes its changes under
-an identity of its own. Why the inbox is built as it is stands in a [note](docs/decisions/0001-inbox.md), drafted by Claude and
+an identity of its own. Since the end of December 2026 Claude also approves and merges them from the owner's account, on the
+owner's instruction. Why the inbox is built as it is stands in a [note](docs/decisions/0001-inbox.md), drafted by Claude and
 confirmed by the owner.
 
 The licence is [Apache 2.0](LICENSE). Whoever passes it on keeps [NOTICE](NOTICE).
