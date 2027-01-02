@@ -42,6 +42,18 @@ claim.reads_everything InboxTests
 claim.takes_from_others InboxTests WorkerTests
 claim.too_early InboxTests
 claim.waits InboxTests
+courier.a_redirect_is_a_yes CourierTests
+courier.another_body CourierTests
+courier.another_id CourierTests
+courier.any_address CourierTests
+courier.any_headers CourierTests
+courier.every_address CourierTests
+courier.first_address_takes_all CourierTests
+courier.follows_redirects CourierTests
+courier.old_time CourierTests
+courier.one_good_address_is_enough CourierTests
+courier.reads_the_answer CourierTests
+courier.uses_a_proxy CourierTests
 effect.a_net_for_each_event WorkerTests
 effect.changes_the_answered StockTests
 effect.forgets_the_sum WorkerTests 79s
@@ -160,6 +172,7 @@ once.nothing_checked_holds OnceCountTests OnceTests
 one.any_word OneProcessTests
 one.broken_is_fine OneProcessDatabaseTests
 one.no_worker OneProcessDatabaseTests OneProcessTests 110s
+one.receiver_of_no_feed OneProcessTests
 one.same_name OneProcessDatabaseTests
 one.short_stop OneProcessTests
 one.stop_together OneProcessTests
@@ -190,6 +203,12 @@ receive.too_much ApiTests GitHubFeedTests 84s
 receive.yes_before_it_is_stored ApiTests GitHubFeedTests OneProcessDatabaseTests 86s
 receive.yes_without_a_database ApiTests 94s
 receiver.asks_again GoogleTests
+receivers.any_name ReceiversTests
+receivers.cloud_identity ReceiversTests
+receivers.in_the_clear ReceiversTests
+receivers.own_network ReceiversTests
+receivers.this_machine_for_all ReceiversTests
+receivers.tries_too_soon TellingTests
 refuse.a_line_for_each RefusalsTests
 refuse.ends_the_answered StockTests
 refuse.forgets_the_rest RefusalsTests
@@ -278,6 +297,26 @@ store.one_id_for_all InboxTests
 store.same_is_same ApiTests InboxTests 69s
 store.starts_over InboxTests
 store.wakes_it GitHubFeedTests InboxTests 70s
+take_telling.any_feed TellerTests
+take_telling.never_counts TellerTests
+take_telling.too_early TellerTests
+tell_again.never_gives_up TellerTests
+tell_aside.never TellerTests
+tell_orphans.also_the_known TellerTests
+tell_orphans.at_once TellerTests
+tell_orphans.never TellerTests
+tell_orphans.while_another_sends TellerTests
+tell_ready.only_the_table TellerTests
+teller.an_order_pays TellerTests
+teller.aside_in_silence TellerTests
+teller.doubt_changes_nothing TellingTests
+teller.never_asks TellerTests
+teller.one_loop_for_all TellerTests
+teller.only_the_accepted TellerTests
+teller.takes_when_not_ready TellerTests
+teller.told_before_it_is TellerTests
+teller.unnamed_in_silence TellerTests
+teller.yes_for_ever TellingTests
 time.an_hour ApiTests EnvelopeTests 90s
 time.any ApiTests EnvelopeTests 94s
 time.any_in_the_future ApiTests EnvelopeTests 78s
@@ -287,12 +326,22 @@ token.any_text SignInTests
 token.follows_redirects SignInTests
 token.no_trouble SignInTests
 token.repeats_the_answer SignInTests
+told.without_the_token TellerTests
 was_offered.always StockTests 91s
 was_offered.any_channel StockTests
 was_offered.any_item StockTests
 was_offered.any_shop StockTests
 was_offered.any_verdict StockTests
 was_offered.once StockTests
+watch.aside_not_counted TellerTests
+watch.fails_in_silence TellingTests
+watch.no_floor TellingTests
+watch.nobody_counted TellerTests
+watch.nobody_told_in_silence TellerTests
+watch.orphans_in_silence TellerTests
+watch.sets_aside_at_the_start TellerTests
+watch.too_soon TellingTests
+watch.works_again_in_silence TellingTests
 work.a_late_try_says_away WorkerAwayTests
 work.asks_as_often_while_away WorkerAwayTests
 work.away_asks_more_than_idle WorkerAwayTests

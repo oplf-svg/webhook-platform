@@ -16,7 +16,7 @@ public sealed record Verdict(string Says, int? Offered)
 /// The effect of an event, in the transaction of its mark: an order is decided and written down, a run is written down. What the
 /// statements of an order have to hold stands in docs/contract-stock.md.
 /// </summary>
-public sealed class Ledger
+public sealed class Ledger(Receivers? receivers = null)
 {
     /// <summary>The unique key that keeps an order from counting twice, whatever the inbox does.</summary>
     public const string SafetyNet = "orders_once";
@@ -27,6 +27,26 @@ public sealed class Ledger
     readonly string _refuse = Sql.Read("refuse.sql");
     // Read when it is first needed, so that a worker without GitHub feeds does not depend on it.
     readonly Lazy<string> _run = new(() => Sql.Read("run.sql"));
+    // The same: a worker without receivers needs no table for them.
+    readonly Lazy<string> _tell = new(() => Sql.Read("tell.sql"));
+
+    /// <summary>
+    /// Writes what is to be told about a verdict, in the transaction of that verdict. Without receivers nothing is written. A
+    /// feed that no receiver is named for is written too: another program can have one, and if none has, the look says it.
+    /// </summary>
+    public async Task TellAsync(Claim claim, Order order, Verdict verdict, NpgsqlConnection connection, NpgsqlTransaction transaction)
+    {
+        if (receivers is null)
+            return;
+        await using var command = new NpgsqlCommand(_tell.Value, connection, transaction);
+        Text(command, "feed", claim.Feed);
+        Text(command, "shop", claim.Shop);
+        Text(command, "event_id", claim.EventId);
+        Text(command, "number", order.Number);
+        Add(command, "body", NpgsqlDbType.Bytea, Outbox.Body(claim.Shop, claim.Feed, order, verdict));
+        if (await command.ExecuteNonQueryAsync() != 1)
+            throw new InvalidOperationException("tell.sql did not write exactly one telling.");
+    }
 
     /// <summary>The effect of what an event says, in the transaction of its mark. Only an order has a verdict.</summary>
     public async Task<Verdict?> ApplyAsync(Claim claim, IEvent what, NpgsqlConnection connection, NpgsqlTransaction transaction)

@@ -76,7 +76,7 @@ public sealed class OtherVersionTests(TestDatabase database) : IClassFixture<Tes
             using var worker = new EventWorker(source, inbox, new Ledger(), new WorkerSettings(), NullLogger<EventWorker>.Instance);
             await inbox.StoreAsync("north-web", "e1", "north", Sender.Order("N-1"));
             Assert.True(await worker.WorkOnceAsync(careful: true));
-            // A program that knows nothing of tellings writes none.
+            // Without receivers a worker writes none, as a program from before the tellings.
             Assert.Equal(0, await other.AskAsync<long>("select count(*) from outbox"));
             await other.RunAsync("drop table outbox");
             await inbox.StoreAsync("north-web", "e2", "north", Sender.Order("N-2"));

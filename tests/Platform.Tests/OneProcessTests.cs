@@ -18,7 +18,11 @@ public sealed class OneProcessTests : IDisposable
 
     public OneProcessTests() => File.WriteAllText(_feeds, $$"""{"feeds":[{"name":"north-web","shop":"north","secrets":["{{Sender.Written(Sender.NewSecret())}}"]}]}""");
 
-    public void Dispose() => File.Delete(_feeds);
+    public void Dispose()
+    {
+        File.Delete(_feeds);
+        File.Delete(Path.ChangeExtension(_feeds, "receivers"));
+    }
 
     // Nothing here opens a connection: the database is only named.
     WebApplication Build(params string[] more) => Platform.Api.Api.Build(
@@ -38,6 +42,29 @@ public sealed class OneProcessTests : IDisposable
     {
         var problem = Assert.Throws<InvalidOperationException>(() => Build($"--PLATFORM_WORKER={word}"));
         Assert.Equal("PLATFORM_WORKER has to be \"inside\" or not set.", problem.Message);
+    }
+
+    string Receivers(string feed)
+    {
+        var path = Path.ChangeExtension(_feeds, "receivers");
+        File.WriteAllText(path, $$"""{"receivers":[{"feed":"{{feed}}","url":"https://shop.example/told","secrets":["{{Sender.Written(Sender.NewSecret())}}"]}]}""");
+        return path;
+    }
+
+    [Fact]
+    public async Task With_the_worker_inside_a_receiver_of_a_feed_that_is_not_there_stops_the_start()
+    {
+        var problem = Assert.Throws<InvalidOperationException>(() => Build("--PLATFORM_WORKER=inside", $"--PLATFORM_RECEIVERS={Receivers("north-wbe")}"));
+        Assert.Equal("PLATFORM_RECEIVERS names a feed that is not in the file with the feeds.", problem.Message);
+        await using var app = Build("--PLATFORM_WORKER=inside", $"--PLATFORM_RECEIVERS={Receivers("north-web")}");
+        Assert.Single(Workers(app));
+    }
+
+    [Fact]
+    public async Task Without_the_worker_inside_the_API_does_not_read_the_receivers()
+    {
+        await using var app = Build("--PLATFORM_RECEIVERS=/nowhere");
+        Assert.Empty(Workers(app));
     }
 
     [Theory]

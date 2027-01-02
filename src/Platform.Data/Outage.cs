@@ -90,4 +90,40 @@ static partial class Log
 
     [LoggerMessage(LogLevel.Error, "{Feed} {Event}: trouble with the database {Tries} times in a row; it waits and is not set aside")]
     internal static partial void StillStuck(ILogger log, string feed, string @event, int tries);
+
+    [LoggerMessage(LogLevel.Information, "tells the receivers of these feeds: {Feeds}")]
+    internal static partial void Telling(ILogger log, string feeds);
+
+    [LoggerMessage(LogLevel.Information, "{Feed} {Event}: told at attempt {Attempt}")]
+    internal static partial void Told(ILogger log, string feed, string @event, int attempt);
+
+    [LoggerMessage(LogLevel.Warning, "{Feed} {Event}: not told at attempt {Attempt}, it waits: {Reason}")]
+    internal static partial void NotTold(ILogger log, string feed, string @event, int attempt, string reason);
+
+    [LoggerMessage(LogLevel.Error, "{Feed} {Event}: the telling is set aside after attempt {Attempt}: {Reason}")]
+    internal static partial void NotToBeTold(ILogger log, string feed, string @event, int attempt, string reason);
+
+    [LoggerMessage(LogLevel.Warning, "{Feed} {Event}: attempt {Attempt} to tell was no longer ours")]
+    internal static partial void TellingLost(ILogger log, string feed, string @event, int attempt);
+
+    [LoggerMessage(LogLevel.Information, "no receivers are set (PLATFORM_RECEIVERS): nobody is told what was decided")]
+    internal static partial void NobodyIsTold(ILogger log);
+
+    [LoggerMessage(LogLevel.Warning, "{Feed}: {Count} tellings wait, and no receiver is named for this feed")]
+    internal static partial void WaitingForNobody(ILogger log, string feed, long count);
+
+    [LoggerMessage(LogLevel.Warning, "{Feed}: {Count} tellings are set aside and wait for a person")]
+    internal static partial void SetAsideAndWaiting(ILogger log, string feed, long count);
+
+    [LoggerMessage(LogLevel.Error, "tellings cannot be written ({Cause}): no event is taken until the table and the rights are there")]
+    internal static partial void CannotTell(ILogger log, string cause);
+
+    [LoggerMessage(LogLevel.Information, "tellings can be written now")]
+    internal static partial void CanTellNow(ILogger log);
+
+    [LoggerMessage(LogLevel.Warning, "the look at the tellings failed")]
+    internal static partial void LookFailed(ILogger log, Exception problem);
+
+    [LoggerMessage(LogLevel.Information, "the look at the tellings works again")]
+    internal static partial void LookWorks(ILogger log);
 }

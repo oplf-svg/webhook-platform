@@ -1,6 +1,7 @@
 """Counts from outside: what the database holds at the end, against what was sent. It uses none of the platform's code."""
 
 import collections
+import json
 import re
 
 from feed import MARK
@@ -13,7 +14,7 @@ CLOCKS = 3
 
 def problems(world, sent):
     """Every difference, in words. Nothing means that each event had its effect exactly once, and the right one."""
-    return sent.problems + inbox(world, sent) + effects(world, sent) + stock(world)
+    return sent.problems + inbox(world, sent) + effects(world, sent) + stock(world) + tellings(world)
 
 
 def inbox(world, sent):
@@ -118,10 +119,66 @@ def stock(world):
     return found
 
 
+def tellings(world):
+    """Who heard what: each order of a feed with a receiver is told, with its own verdict, under one id and with one body. Twice
+    is allowed, and another verdict is not. Nothing else is heard."""
+    receiver = getattr(world, "receiver", None)
+    if receiver is None:
+        return []
+    found = []
+    orders = {(feed, id): rest for feed, id, *rest in world.ask("select feed, event_id, shop, number, verdict, offered, instead_of from orders")}
+    rows = collections.defaultdict(list)
+    for feed, id, telling, body, state, reason in world.ask("select feed, event_id, id::text, body, state, reason from outbox"):
+        rows[feed, id].append((telling, bytes(body), state, reason))
+    heard = collections.defaultdict(list)
+    for one in receiver.all():
+        heard[one.id].append(one)
+
+    found += [f"told of nothing: {key} has a telling and no order" for key in sorted(rows.keys() - orders.keys())]
+    for key, (shop, number, verdict, offered, instead_of) in orders.items():
+        if len(rows.get(key, [])) != 1:
+            found.append(f"not one telling: {key} has {len(rows.get(key, []))}")
+            continue
+        telling, body, state, reason = rows[key][0]
+        says = {"type": "order.decided", "shop": shop, "feed": key[0], "order": number, "verdict": verdict}
+        says |= ({} if offered is None else {"offered": offered}) | ({} if instead_of is None else {"instead_of": instead_of})
+        if json.loads(body) != says:
+            found.append(f"another verdict: {key} is to be told {body!r} and was decided {says}")
+        all = heard.pop(telling, [])
+        if key[0] not in receiver.secrets:
+            if state != "aside" or all:
+                found.append(f"nobody is named for {key}, and its telling is {state}, heard {len(all)} times")
+            continue
+        if state == "waiting":
+            found.append(f"not told yet: {key}, {reason}")
+        if state == "aside" and not reason:
+            found.append(f"silent: the telling of {key} is aside without a reason")
+        if state == "told" and not any(one.answer in ("yes", "endless") for one in all):
+            found.append(f"not heard: {key} counts as told, and its receiver never took it")
+        if any(one.body != body or one.feed != key[0] for one in all):
+            found.append(f"told otherwise: {key} was heard with another body, or at another address")
+        if not all_signed(all):
+            found.append(f"badly signed: {key}")
+        # As old as a careful receiver takes: a test can stop a sender for some seconds between signing and sending.
+        if any(abs(one.old) > 300 for one in all):
+            found.append(f"an old time: {key}")
+    found += [f"made up: {len(all)} requests under {id}, which is no telling" for id, all in heard.items()]
+    return found
+
+
+def all_signed(heard):
+    return all(one.signed for one in heard)
+
+
 def secrets_in_logs(world, sent):
     """Logs get copied to many places, so nothing that could be used again may stand in them."""
     needles = {f"the secret of {feed.name}": feed.written()[6:].encode() for feed in world.feeds}
     needles |= {f"the secret of {feed.name}, as bytes": feed.secret for feed in world.feeds}
+    receiver = getattr(world, "receiver", None)
+    if receiver:
+        needles |= {f"the secret of the receiver of {feed}": receiver.written(feed)[6:].encode() for feed in receiver.secrets}
+        # An address can hold a key of the receiver's, so none may stand in a log.
+        needles |= {"the address of a receiver": b"/told/"}
     needles |= {"the password of the database": world.password.encode(), "a forged event": MARK.encode(), "a body": b"placed_at", "a signature": b"v1,"}
     # The log is JSON, which writes some characters in another way.
     needles |= {f"{what}, as JSON": needle.replace(b"+", b"\\u002B") for what, needle in needles.items() if b"+" in needle}
@@ -131,5 +188,10 @@ def secrets_in_logs(world, sent):
 def not_said(world):
     """Everything that was set aside waits for a person, so a log has to say so."""
     logs = b"".join(world.logs().values())
-    return [f"aside and nobody said so: {id}" for id, in world.ask("select event_id from inbox where state = 'aside'")
-            if f"{id}: set aside after attempt".encode() not in logs and not re.search(rb"%s: attempt \d+ ended as aside" % re.escape(id.encode()), logs)]
+    silent = [f"aside and nobody said so: {id}" for id, in world.ask("select event_id from inbox where state = 'aside'")
+              if f"{id}: set aside after attempt".encode() not in logs and not re.search(rb"%s: attempt \d+ ended as aside" % re.escape(id.encode()), logs)]
+    if getattr(world, "receiver", None):
+        # A line for it, or, if whoever set it aside was killed before saying so, a line that counts those of its feed.
+        silent += [f"a telling is aside and nobody said so: {id}" for feed, id in world.ask("select feed, event_id from outbox where state = 'aside'")
+                   if f"{id}: the telling is set aside".encode() not in logs and not re.search(rb"%s: [1-9]\d* tellings are set aside" % re.escape(feed.encode()), logs)]
+    return silent

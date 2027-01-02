@@ -1,12 +1,15 @@
 """The counter itself: tables that are right, and tables that are wrong in one way each. It needs no database."""
 
 import copy
+import dataclasses
+import json
 import re
 
 import pytest
 
 import count
 from feed import MARK, Event, Feed, Sent, order
+from receiver import Heard
 
 NOW = 1_790_000_000.0
 
@@ -165,3 +168,60 @@ def test_a_wrong_table_is_noticed(tables, says, make):
 def test_a_problem_while_sending_is_one_at_the_end(tables):
     tables.sent.problem("a real event was answered with 500")
     assert tables.problems() == ["a real event was answered with 500"]
+
+
+# What is told, counted from outside: tables that are right, and each way of being wrong.
+
+class Told(Tables):
+    """The same tables, with somebody who is told about every order of north-web, north-app and south-web."""
+
+    def __init__(self):
+        super().__init__()
+        self.receiver = self
+        self.secrets = {feed.name: b"" for feed in self.feeds}
+        self.rows["outbox"], self.said = [], []
+        for number, order in enumerate(self.rows["orders"]):
+            says = {"type": "order.decided", "shop": order["shop"], "feed": order["feed"], "order": order["number"], "verdict": order["verdict"]}
+            says |= ({} if order["offered"] is None else {"offered": order["offered"]}) | ({} if order["instead_of"] is None else {"instead_of": order["instead_of"]})
+            body, id = json.dumps(says).encode(), f"t{number}"
+            self.rows["outbox"].append(dict(feed=order["feed"], event_id=order["event_id"], id=id, body=body, state="told", reason=None))
+            self.said.append(Heard(order["feed"], id, body, True, 0.1, "yes"))
+
+    def all(self):
+        return self.said
+
+
+def heard(at, **values):
+    def make(tables):
+        tables.said[at] = dataclasses.replace(tables.said[at], **values)
+    return make
+
+
+def test_right_tellings_have_no_problem():
+    assert Told().problems() == []
+
+
+def test_heard_twice_is_allowed():
+    tables = Told()
+    tables.said.append(tables.said[0])
+    assert tables.problems() == []
+
+
+@pytest.mark.parametrize(("what", "make"), [
+    ("not one telling", drop("outbox", event_id="e1")),
+    ("another verdict", change("outbox", {"event_id": "e1"}, body=b'{"type":"order.decided","shop":"north","feed":"north-web","order":"N-1","verdict":"sold_out"}')),
+    ("told of nothing", drop("orders", event_id="e7")),
+    ("not told yet", change("outbox", {"event_id": "e1"}, state="waiting")),
+    ("silent", change("outbox", {"event_id": "e1"}, state="aside")),
+    ("not heard", heard(0, answer="no")),
+    ("told otherwise", heard(0, body=b"{}")),
+    ("told otherwise", heard(0, feed="north-app")),
+    ("badly signed", heard(0, signed=False)),
+    ("an old time", heard(0, old=400.0)),
+    ("made up", heard(0, id="another")),
+])
+def test_wrong_tellings_are_seen(what, make):
+    tables = Told()
+    make(tables)
+    assert any(problem.startswith(what) for problem in count.tellings(tables)), count.tellings(tables)
+

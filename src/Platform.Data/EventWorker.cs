@@ -7,11 +7,11 @@ using static Platform.Data.Log;
 namespace Platform.Data;
 
 /// <summary>Takes events from the inbox and makes their effect, each exactly once.</summary>
-public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Ledger ledger, WorkerSettings settings, ILogger<EventWorker> log, TimeProvider? clock = null) : BackgroundService
+public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Ledger ledger, WorkerSettings settings, ILogger<EventWorker> log, TimeProvider? clock = null, Teller? teller = null, TellingWatch? watch = null) : BackgroundService
 {
     readonly TimeProvider _clock = clock ?? TimeProvider.System;
     // One for all loops.
-    readonly Outage _outage = new(log, clock ?? TimeProvider.System, settings.Loops);
+    readonly Outage _outage = new(log, clock ?? TimeProvider.System, settings.Loops + (teller?.Feeds.Count ?? 0));
     readonly Stuck _stuck = new(log);
 
     /// <summary>What a loop does between two waits, instead of <see cref="WorkOnceAsync"/>. For the tests.</summary>
@@ -25,10 +25,57 @@ public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Le
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         // Only the first loop takes events whose last claim ended without a word, so it takes them one at a time. One of
         // them may be what killed the worker, and the others were only there. They must not go down with it again.
-        await Task.WhenAll(Enumerable.Range(0, settings.Loops).Select(number => LoopAsync(number == 0, stop)));
+        var work = Enumerable.Range(0, settings.Loops).Select(number => LoopAsync(() => (Work ?? WorkOnceAsync)(number == 0), stop));
+        // One loop for each receiver, beside those that work: a receiver that hangs holds up its own tellings and nothing else.
+        var tell = teller?.Feeds.Select(feed => LoopAsync(() => teller.TellOnceAsync(feed), stop)) ?? [];
+        // Not in the count of the loops that an outage speaks of: a look is not work.
+        Task[] look = watch is null ? [] : [WatchAsync(watch, stop.Token)];
+        await Task.WhenAll([.. work, .. tell, .. look]);
     }
 
-    async Task LoopAsync(bool careful, CancellationTokenSource stop)
+    /// <summary>Looks now and then for what would wait in silence. Nothing that goes wrong here ends the worker.</summary>
+    async Task WatchAsync(TellingWatch look, CancellationToken ending)
+    {
+        look.Start();
+        var first = true;
+        var failing = false;
+        while (!ending.IsCancellationRequested)
+        {
+            var wait = settings.TellLook;
+            try
+            {
+                if (teller is null || await teller.ReadyAsync())
+                {
+                    await look.LookOnceAsync(setAside: !first);
+                    first = false;
+                    if (failing)
+                        LookWorks(log);
+                    failing = false;
+                }
+                else
+                    wait = settings.TroubleDelay;
+            }
+            catch (Exception problem) when (Trouble.Is(problem))
+            {
+                // Said once, and again only when it has worked in between. It asks again soon.
+                if (!failing)
+                    LookFailed(log, problem);
+                failing = true;
+                wait = settings.TroubleDelay;
+            }
+#pragma warning disable CA1031 // A worker without receivers must not end because of a look.
+            catch (Exception problem)
+#pragma warning restore CA1031
+            {
+                LookFailed(log, problem);
+                failing = true;
+            }
+
+            await Task.Delay(wait, _clock, ending).ContinueWith(_ => { }, TaskScheduler.Default);
+        }
+    }
+
+    async Task LoopAsync(Func<Task<bool>> once, CancellationTokenSource stop)
     {
         try
         {
@@ -42,7 +89,7 @@ public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Le
                 TimeSpan wait;
                 try
                 {
-                    var worked = await (Work ?? WorkOnceAsync)(careful);
+                    var worked = await once();
                     failed = 0;
                     _outage.GotThrough(loop);
                     if (worked)
@@ -69,6 +116,10 @@ public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Le
     /// <summary>Works on one event. Returns false if there was none.</summary>
     public async Task<bool> WorkOnceAsync(bool careful)
     {
+        // With receivers and no way to write what they are to hear, no event is taken and no try is counted.
+        if (teller is not null && !await teller.ReadyAsync())
+            return false;
+
         if (careful)
         {
             foreach (var aside in await inbox.SetAsideAsync(settings.MaxAttempts))
@@ -104,13 +155,27 @@ public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Le
             Failed(log, claim.Feed, claim.EventId, claim.Attempt, problem);
             await GiveBackAsync(claim, $"trouble with the database{Code(problem)}", settings.DelayAfterTrouble(_stuck.Again(claim.Feed, claim.EventId, troubled)), forGood: false, counts: false);
         }
+        catch (PostgresException problem) when (teller is not null && Teller.SaysMissing(problem))
+        {
+            // Asked at once: if the tellings cannot be written, that is not the event's fault and costs it no try.
+            teller.Doubt();
+            if (await teller.ReadyAsync())
+                await StepFailedAsync(claim, problem);
+            else
+                await GiveBackAsync(claim, $"tellings cannot be written{Code(problem)}", settings.TroubleDelay, counts: false, forGood: false);
+        }
         catch (Exception problem)
         {
-            Failed(log, claim.Feed, claim.EventId, claim.Attempt, problem);
-            await GiveBackAsync(claim, $"a step failed{Code(problem)}", settings.DelayAfter(claim.Attempt), forGood: false);
+            await StepFailedAsync(claim, problem);
         }
 
         return true;
+    }
+
+    async Task StepFailedAsync(Claim claim, Exception problem)
+    {
+        Failed(log, claim.Feed, claim.EventId, claim.Attempt, problem);
+        await GiveBackAsync(claim, $"a step failed{Code(problem)}", settings.DelayAfter(claim.Attempt), forGood: false);
     }
 
     /// <summary>
@@ -130,6 +195,10 @@ public sealed partial class EventWorker(NpgsqlDataSource source, Inbox inbox, Le
         Fault.At("worker.after_mark");
         var verdict = await ledger.ApplyAsync(claim, order, connection, transaction);
         Fault.At("worker.after_effect");
+        // What is told is written together with what it tells: both happen, or neither.
+        if (verdict is not null)
+            await ledger.TellAsync(claim, (Order)order, verdict, connection, transaction);
+        Fault.At("worker.after_tell");
         await transaction.CommitAsync();
         Fault.At("worker.after_commit");
         return (true, verdict);

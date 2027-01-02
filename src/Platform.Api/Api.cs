@@ -26,7 +26,8 @@ public static partial class Api
 
         var source = Database.Open(name => builder.Configuration[name], "api");
         builder.Services.AddSingleton(source);
-        builder.Services.AddSingleton(FeedFile.Read(Setting("PLATFORM_FEEDS")));
+        var feeds = FeedFile.Read(Setting("PLATFORM_FEEDS"));
+        builder.Services.AddSingleton(feeds);
         builder.Services.AddSingleton(clock ?? TimeProvider.System);
         builder.Services.AddSingleton<Inbox>();
         builder.Services.AddSingleton<Refusals>();
@@ -50,14 +51,20 @@ public static partial class Api
         if (inside)
         {
             var settings = WorkerSettings.Read(builder.Configuration);
+            var receivers = Receivers.FromSetting(name => builder.Configuration[name]);
+            // Here the feeds are known, so a receiver for a feed that does not exist is seen at once.
+            if (receivers is not null && receivers.Feeds.Any(name => feeds.Find(name).Name.Length == 0))
+                throw new InvalidOperationException("PLATFORM_RECEIVERS names a feed that is not in the file with the feeds.");
             // Its own pool. Each loop holds one connection at a time, so it needs no more than one for each and one to spare;
-            // Maximum Pool Size of PLATFORM_DATABASE is then the API's alone.
-            var most = (int)Math.Min(settings.Loops + 1L, 100);
+            // Maximum Pool Size of PLATFORM_DATABASE is then the API's alone. Each receiver has a loop too.
+            var most = (int)Math.Min(settings.Loops + (receivers?.Feeds.Count ?? 0) + 1L, 100);
             var pool = Database.Open(name => name == "PLATFORM_DATABASE" && builder.Configuration[name] is { Length: > 0 } connection
                 ? Smaller(new NpgsqlConnectionStringBuilder(connection), most)
                 : builder.Configuration[name], "worker");
             work = new Inbox(pool);
-            builder.Services.AddHostedService(services => new EventWorker(pool, work, new Ledger(), settings, services.GetRequiredService<ILogger<EventWorker>>()));
+            builder.Services.AddHostedService(services => new EventWorker(pool, work, new Ledger(receivers), settings, services.GetRequiredService<ILogger<EventWorker>>(),
+                teller: Teller.For(receivers, pool, settings, services.GetRequiredService<ILogger<Teller>>()),
+                watch: new TellingWatch(pool, receivers, settings, services.GetRequiredService<ILogger<TellingWatch>>())));
         }
 
         // Asked to stop, the server ends first and takes nothing new; then the worker finishes its events. Both together in

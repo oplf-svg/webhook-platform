@@ -18,6 +18,10 @@ from world import ROOT, Slot, Waker, wait_until
 
 POISON = "worker.read.POISON:kill:1"
 KILLS = {"api": ["api.after_verify", "api.after_store"], "worker": ["worker.after_claim", "worker.after_mark", "worker.after_reserve", "worker.after_effect", "worker.after_commit"]}
+# A sender killed too. Not in WORDS: the rows of the recording are read by the site word for word.
+TELLER_KILLS = ["teller.after_take", "teller.after_send", "teller.after_mark"]
+# How often a receiver does not take what it is told, and how often it says nothing at all.
+REFUSES, HANGS = 0.08, 0.005
 # How often a worker has to be stopped there, and go on later.
 STOPS = {"api": {}, "worker": {"worker.after_claim": 3, "worker.after_mark": 2, "worker.after_reserve": 2, "worker.after_effect": 2}}
 # What there is too little of. The shops run out of one after the other, so that many want the same few pieces at the same time.
@@ -58,7 +62,7 @@ class Faults:
 
     def missing(self, kind, plan=("kill", "stop")):
         happened = self.happened()
-        wanted = [(point, "kill", TIMES) for point in KILLS[kind]] + [(point, "stop", times) for point, times in STOPS[kind].items()]
+        wanted = [(point, "kill", TIMES) for point in KILLS[kind] + (TELLER_KILLS if kind == "worker" else [])] + [(point, "stop", times) for point, times in STOPS[kind].items()]
         return [(point, action) for point, action, times in wanted if action in plan and happened[point, action] < times]
 
     def next(self, kind, plan=("kill", "stop")):
@@ -235,7 +239,12 @@ class Recorder(threading.Thread):
         self.note()
 
 
-def test_everything_at_once(make_world, sent, make_sender, feeds, seed):
+def refusing(random):
+    chance = random.random()
+    return "hang" if chance < HANGS else "no" if chance < HANGS + REFUSES else "yes"
+
+
+def test_everything_at_once(make_world, sent, make_sender, feeds, receiver, seed):
     start, started = time.monotonic(), time.time()
     marks = []
 
@@ -243,7 +252,10 @@ def test_everything_at_once(make_world, sent, make_sender, feeds, seed):
         marks.append({"at": round(time.monotonic() - start, 2), "lane": lane, "what": what} | ({"times": times} if what == "connections are cut" else {}))
 
     few = random.Random(seed)
-    world = make_world(PLATFORM_MAX_ATTEMPTS=str(ATTEMPTS), stock={(shop, sku): few.randint(0, 30) for shop in ("north", "south") for sku in SCARCE})
+    for feed in feeds:
+        receiver.answers[feed.name] = refusing
+    # Many tries, so that being killed and refused again and again does not set a telling aside.
+    world = make_world(receiver=receiver, PLATFORM_MAX_ATTEMPTS=str(ATTEMPTS), PLATFORM_TELL_ATTEMPTS="30", stock={(shop, sku): few.randint(0, 30) for shop in ("north", "south") for sku in SCARCE})
     faults, jobs = Faults(world, seed), queue.Queue(maxsize=400)
     slots = [Slot(world, "api", f"api-{n}", lambda: faults.next("api")) for n in (1, 2)]
     # Nothing is planned for the first worker, and the second is never stopped, so that somebody takes over what others had.
@@ -278,6 +290,9 @@ def test_everything_at_once(make_world, sent, make_sender, feeds, seed):
         for hand in hands:
             hand.join(120)
         assert not any(thread.is_alive() for thread in [traffic, chaos, *hands])
+        # From now on every receiver takes what it is told.
+        for feed in feeds:
+            receiver.answers[feed.name] = "yes"
         world.settle(SETTLED)
         mark("worker", "everything is settled")
 
@@ -306,9 +321,12 @@ def test_everything_at_once(make_world, sent, make_sender, feeds, seed):
     found += [f"a process that should have been stopped was not: {pid}" for pid in waker.awake]
     poisoned = world.ask("select event_id, attempts from inbox where state = 'aside' and event_id = any(%s)", traffic.poison)
     found += [f"the event that kills its worker, {id}, was tried {attempts} times" for id, attempts in poisoned if attempts != ATTEMPTS]
-    marks += [{"at": round(at - started, 2), "lane": point.split(".")[0], "what": WORDS[point, action]} for point, action, at in waker.when()]
+    marks += [{"at": round(at - started, 2), "lane": point.split(".")[0], "what": WORDS[point, action]} for point, action, at in waker.when() if (point, action) in WORDS]
     report(world, sent, seed, happened, chaos.done, sorted(marks, key=lambda one: one["at"]), recorder.rows, found)
+    told = world.one("select count(*) from outbox where state = 'told'")
+    print(f"Told: {told} of {world.one('select count(*) from orders')} orders, in {len(receiver.all())} requests.")
     assert found == []
+    assert told == world.one("select count(*) from orders")
     assert len(poisoned) == 2
 
 
