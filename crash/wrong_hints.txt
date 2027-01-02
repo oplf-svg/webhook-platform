@@ -204,7 +204,7 @@ reserve.offers_what_was_wanted StockTests
 reserve.only_the_check StockTests
 reserve.reads_first StockTests
 reserve.unknown_is_sold_out StockTests 98s
-roles.adds_to_the_stock RolesTests
+roles.adds_to_the_stock RolesDatabaseTests RolesTests
 roles.administrator_in_the_database RolesTests
 roles.app_may_not_look_in RolesDatabaseTests
 roles.forgets_a_table RolesTests
@@ -213,7 +213,7 @@ roles.identities_swapped RolesDatabaseTests
 roles.keeps_what_was_there RolesDatabaseTests
 roles.may_delete RolesTests
 roles.one_token_for_both RolesTests
-roles.renames_the_stock RolesTests
+roles.renames_the_stock RolesDatabaseTests RolesTests
 roles.tables_not_the_migration_s RolesDatabaseTests
 roles.the_migration_s_own_table RolesDatabaseTests RolesTests
 roles.unquoted RolesDatabaseTests

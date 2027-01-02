@@ -46,7 +46,7 @@ item wait for each other, also when they are refused.
 | 6 | The same item in another shop | Its pieces stay as they are |
 | 7 | The worker is killed after the mark, the reservation, the order, or the commit | One verdict, and its pieces taken once or not at all |
 | 8 | A worker comes back after its claim has ended | It changes nothing: it learns that at the mark, before it takes a piece |
-| 9 | A stopped worker holds an item | The others wait, 2 seconds at a time, are not counted as failed, and then get their verdict. Orders for other items wait only while every loop waits at that row. If the worker had already written an accepted order (`effect.sql`), it holds the total of its shop too: then accepted orders of that shop for other items wait as well, and are not counted as failed. Other shops go on |
+| 9 | A stopped worker holds an item | The others wait, 2 seconds at a time, are not counted as failed, and then get their verdict. Orders for other items wait only while every loop waits at that row. If the worker had already written an accepted order (`effect.sql`), it holds the total of its shop too: then accepted orders of that shop for other items wait as well, and are not counted as failed. Other shops go on as long as a loop is free |
 | 10 | The connection breaks after the commit and before anybody heard of it | Not sold a second time |
 | 11 | The database is killed in the middle of the rush | The same sums afterwards |
 | 12 | Somebody wants 3, and 2 are there | Refused, and 2 are offered. The 2 stay there |
