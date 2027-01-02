@@ -170,6 +170,13 @@ public sealed partial class RolesTests : IDisposable
         Assert.DoesNotContain(Roles.OfTheApp, right => right.Table == "schema_files");
     }
 
+    [Fact]
+    public void Of_the_stock_the_app_changes_the_pieces_and_nothing_else()
+    {
+        // Written out, as the look's columns are.
+        Assert.Equal("select, update (pieces)", Roles.OfTheApp.Single(right => right.Table == "stock").Rights);
+    }
+
     [GeneratedRegex(@"^\d{3}_\w+\.sql\z")]
     private static partial Regex FileOfTheMigration();
 
@@ -260,8 +267,9 @@ public sealed class RolesDatabaseTests : IAsyncLifetime
 
         foreach (var (table, rights) in Roles.OfTheApp)
         {
+            // A right with columns, as "update (pieces)", is not a right on the table.
             foreach (var right in new[] { "select", "insert", "update", "delete", "truncate" })
-                Assert.True(rights.Contains(right, StringComparison.Ordinal) == await AskAsync<bool>(_plan.Database, $"select has_table_privilege('{_plan.App}', '{table}', '{right}')"), $"{table} {right}");
+                Assert.True(rights.Split(", ").Contains(right) == await AskAsync<bool>(_plan.Database, $"select has_table_privilege('{_plan.App}', '{table}', '{right}')"), $"{table} {right}");
             Assert.Equal(_plan.Migration, await AskAsync<string>(_plan.Database, $"select tableowner::text from pg_tables where tablename = '{table}'"));
         }
 
@@ -273,6 +281,20 @@ public sealed class RolesDatabaseTests : IAsyncLifetime
         Assert.Equal(_plan.AppObject, await AskAsync<string>(_plan.Database, $"select shobj_description(oid, 'pg_authid') from pg_roles where rolname = '{_plan.App}'"));
         // No role was changed.
         Assert.Equal(attributes, await RolesAsync());
+
+        // Of the stock, the app may change the pieces of a row and nothing else. Signed in as the app, it is tried.
+        foreach (var (column, may) in new[] { ("pieces", true), ("shop", false), ("sku", false) })
+            Assert.True(may == await AskAsync<bool>(_plan.Database, $"select has_column_privilege('{_plan.App}', 'stock', '{column}', 'update')"), column);
+        await AskAsync(_plan.Database, "insert into stock values ('north', 'BOX-S', 2)");
+        await AskAsync(null, $"alter role \"{_plan.App}\" password 'for-this-test'");
+        await using var app = Database.OpenWithPassword(new NpgsqlConnectionStringBuilder(Server) { Database = _plan.Database, Username = _plan.App, Password = "for-this-test" }.ConnectionString, "test");
+        await using (var take = app.CreateCommand("update stock set pieces = pieces - 1 where shop = 'north' and sku = 'BOX-S' returning old.pieces - new.pieces"))
+            Assert.Equal(1, await take.ExecuteScalarAsync());
+        foreach (var refused in new[] { "update stock set sku = 'BOX-M'", "update stock set shop = 'south'", "insert into stock values ('north', 'BAG', 1)", "delete from stock" })
+        {
+            await using var command = app.CreateCommand(refused);
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteNonQueryAsync())).SqlState);
+        }
 
         // The look reads its columns, and nothing else: no other column, no other table, no write, nothing that was given before.
         var reads = Roles.OfTheLook.ToDictionary(right => right.Table, right => right.Columns.Split(", ").ToHashSet());

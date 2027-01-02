@@ -180,6 +180,7 @@ receiver.asks_again GoogleTests
 refuse.a_line_for_each RefusalsTests
 refuse.forgets_the_rest RefusalsTests
 refuse.in_silence RefusalsTests
+roles.adds_to_the_stock RolesTests
 roles.administrator_in_the_database RolesTests
 roles.app_may_not_look_in RolesDatabaseTests
 roles.forgets_a_table RolesTests
@@ -188,6 +189,7 @@ roles.identities_swapped RolesDatabaseTests
 roles.keeps_what_was_there RolesDatabaseTests
 roles.may_delete RolesTests
 roles.one_token_for_both RolesTests
+roles.renames_the_stock RolesTests
 roles.tables_not_the_migration_s RolesDatabaseTests
 roles.the_migration_s_own_table RolesDatabaseTests RolesTests
 roles.unquoted RolesDatabaseTests
@@ -220,6 +222,10 @@ signature.any_length FixedTimeTests SignatureTests 79s
 signature.every_one ApiTests SignatureTests 71s
 signature.only_the_start SignatureTests
 signature.ordinary_comparison FixedTimeTests
+stock.any_offer StockTableTests
+stock.any_verdict StockTableTests
+stock.no_last_defence StockTableTests
+stock.offer_for_anybody StockTableTests
 store.always_new ApiTests GitHubFeedTests InboxTests OneProcessDatabaseTests 69s
 store.does_not_count GitHubFeedTests InboxTests 81s
 store.does_nothing_twice InboxTests

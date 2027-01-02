@@ -30,6 +30,8 @@ public static partial class Roles
         ("runs", "select, insert, update"),
         ("totals", "select, insert, update"),
         ("orders", "select, insert"),
+        // Which items there are is not for the app to say, only how many are left.
+        ("stock", "select, update (pieces)"),
     ];
 
     /// <summary>

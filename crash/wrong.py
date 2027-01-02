@@ -77,6 +77,7 @@ def wrong_code():
     settings, database, ledger = "src/Platform.Data/WorkerSettings.cs", "src/Platform.Data/Database.cs", "src/Platform.Data/Ledger.cs"
     tokens, roles = "src/Platform.Data/EntraTokens.cs", "src/Platform.Data/Roles.cs"
     outage = "src/Platform.Data/Outage.cs"
+    stock = "db/004_stock.sql"
     lost = "src/Platform.Data/Lost.cs"
     aws, dynamo, aws_settings, store = "src/Platform.Receiving/Receiver.cs", "src/Platform.Lambda/Dynamo.cs", "src/Platform.Lambda/Settings.cs", "src/Platform.Receiving/Store.cs"
     healer = "src/Platform.Healer/Healer.cs"
@@ -299,7 +300,14 @@ def wrong_code():
                ('but {(int)response.StatusCode}", null)', 'but {(int)response.StatusCode}: {System.Text.Encoding.UTF8.GetString(body)}", null)')),
         change("token.no_trouble", "Without a token the program breaks instead of trying again", (quick,), tokens, (": NpgsqlException(message, inner);", ": Exception(message, inner);")),
         change("token.another_header", "The header that proves the program may has the name that other platforms use", (quick,), tokens, ('TryAddWithoutValidation("X-IDENTITY-HEADER", header)', 'TryAddWithoutValidation("Metadata", header)')),
+        # The stock's table.
+        change("stock.no_last_defence", "The table lets in less than nothing", (quick,), stock, (" constraint never_less_than_nothing check (pieces >= 0)", "")),
+        change("stock.any_offer", "The table takes an offer of nothing, and of what was wanted", (quick,), stock, ("offered between 1 and quantity - 1", "offered between 0 and quantity")),
+        change("stock.offer_for_anybody", "The table takes an offer in any order, and a refusal without one", (quick,), stock, ("(verdict = 'not_enough') = (offered is not null) and ", "")),
+        change("stock.any_verdict", "The table takes any verdict", (quick,), stock, (" constraint a_known_verdict check (verdict in ('accepted', 'not_enough', 'sold_out'))", "")),
         # The program "roles".
+        change("roles.renames_the_stock", "The app may change which items there are, and whose", (quick,), roles, ('("stock", "select, update (pieces)")', '("stock", "select, update")')),
+        change("roles.adds_to_the_stock", "The app may put new items into the stock", (quick,), roles, ('("stock", "select, update (pieces)")', '("stock", "select, insert, update (pieces)")')),
         change("roles.may_delete", "The app may delete what has arrived", (quick,), roles, ('("inbox", "select, insert, update")', '("inbox", "select, insert, update, delete")')),
         change("roles.keeps_what_was_there", "A right that the app had before stays", (quick,), roles, ('        await Run($"revoke all on all tables in schema public from {app}");\n', "")),
         change("roles.the_migration_s_own_table", "The app may read the migration's own table", (quick,), roles, ('        ("orders", "select, insert"),\n', '        ("orders", "select, insert"),\n        ("schema_files", "select"),\n')),
